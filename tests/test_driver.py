@@ -7,6 +7,7 @@ way to advance is for the driver to ask it to.
     python -m pytest tests/test_driver.py -q
 """
 
+import math
 import time
 
 import pytest
@@ -213,19 +214,6 @@ def test_both_drivers_are_motion_drivers():
 # ---------------------------------------------------------------------------
 # Pure helpers
 # ---------------------------------------------------------------------------
-
-def test_segment_length_of_a_single_point_is_zero():
-    assert driver.segment_length_mm([(10.0, 10.0)]) == 0.0
-
-
-def test_segment_length_adds_up_the_legs():
-    points = [(0.0, 0.0), (3.0, 0.0), (3.0, 4.0)]
-    assert driver.segment_length_mm(points) == pytest.approx(7.0)
-
-
-def test_segment_length_measures_diagonals_properly():
-    assert driver.segment_length_mm([(0.0, 0.0), (3.0, 4.0)]) == pytest.approx(5.0)
-
 
 def test_check_segment_fills_in_a_missing_speed_from_the_kind():
     _kind, _points, speed, _why = driver.check_segment(
@@ -577,7 +565,8 @@ def test_grbl_emits_g1_with_a_feed_rate_for_a_drag_segment():
     port.lines = []
     grbl.run_segment(drag([(0.0, 0.0), (0.0, 57.15)]))
 
-    expected_feed = config.DRAG_SPEED_MMS * 60.0
+    # sqrt(2) undoes GRBL's CoreXY speed scaling; 60 turns mm/s into mm/min.
+    expected_feed = config.DRAG_SPEED_MMS * math.sqrt(2.0) * 60.0
     assert "G1 X0.000 Y57.150 F%.1f" % (expected_feed,) in port.lines
 
 
@@ -590,7 +579,8 @@ def test_grbl_feed_rate_is_per_minute_not_per_second():
     feeds = [line for line in port.lines if " F" in line]
     assert len(feeds) == 1
     feed_value = float(feeds[0].split(" F")[1])
-    assert feed_value == pytest.approx(config.DRAG_SPEED_MMS * 60.0)
+    # abs=0.05: the G-code line rounds F to one decimal place.
+    assert feed_value == pytest.approx(config.DRAG_SPEED_MMS * math.sqrt(2.0) * 60.0, abs=0.05)
     assert feed_value != pytest.approx(config.DRAG_SPEED_MMS)
 
 
@@ -638,6 +628,22 @@ def test_grbl_believes_the_controller_about_where_it_is():
     grbl.wait_until_idle()
     assert grbl.position() == pytest.approx((123.4, 56.7))
 
+
+def test_grbl_ignores_mpos_before_the_offset_arrives():
+    # Homing leaves the work offset unknown on purpose, until GRBL reports it.
+    # A report carrying only MPos in that gap cannot be turned into a board
+    # position, so it must be ignored -- not crash, and not move the carriage.
+    grbl, port, _clock = make_grbl()
+    grbl.home()
+    port.extra_status_fields = ["MPos:123.400,56.700,0.000"]
+    grbl.wait_until_idle()
+    assert grbl.position() == pytest.approx(
+        (config.HOMING_OFFSET_X_MM, config.HOMING_OFFSET_Y_MM))
+
+    # Once the offset arrives, MPos is believed again: 123.4 - 23.4, 56.7 - 6.7.
+    port.extra_status_fields = ["MPos:123.400,56.700,0.000", "WCO:23.400,6.700,0.000"]
+    grbl.wait_until_idle()
+    assert grbl.position() == pytest.approx((100.0, 50.0))
 
 def test_grbl_corrects_a_machine_position_by_the_work_offset():
     # WPos = MPos - WCO. Skipping the correction puts every reported position

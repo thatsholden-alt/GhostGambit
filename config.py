@@ -29,16 +29,18 @@ USE_FAKE_HARDWARE = True
 # Board geometry  (MEASURED from the design drawings, not from a built board)
 # ---------------------------------------------------------------------------
 
-SQUARE_MM = 57.15               # 2.25 in
-PLAYING_AREA_MM = 457.2         # 8 squares
+SQUARE_MM = 50.8                # 2.0 in (Jacob's lid drawing: 16 in window / 8)
 BOARD_FILES = 8
 BOARD_RANKS = 8
+PLAYING_AREA_MM = BOARD_FILES * SQUARE_MM   # 406.4 mm = 16 in
 
-# Design target for the piece base diameter, with a hard ceiling. The ceiling is
+# Design target for the piece base width, with a hard ceiling. The ceiling is
 # half the square size: any wider and two pieces on adjacent squares touch, so
 # the magnet cannot pull one between them.
-PIECE_BASE_MAX_MM = 26.0
-PIECE_BASE_CEILING_MM = 28.575  # SQUARE_MM / 2
+# Jacob's pawn drawing (11/06) has an 18.75 mm hex base; a hex is up to about
+# 21.7 mm across its corners, so 22 mm covers it with room to spare.
+PIECE_BASE_MAX_MM = 22.0
+PIECE_BASE_CEILING_MM = SQUARE_MM / 2   # 25.4 mm
 
 
 # ---------------------------------------------------------------------------
@@ -93,7 +95,7 @@ DRAG_ACCEL_MMSS = 300.0
 # Centred on the near edge rather than tucked in a corner, because the empty
 # travel to the source square is dead time inside the 4 s move budget, and
 # centring cuts the worst case by about 100 mm.
-PARK_X_MM = 3.5 * SQUARE_MM     # centred left-to-right, 200.025
+PARK_X_MM = 3.5 * SQUARE_MM     # centred left-to-right, 177.8
 PARK_Y_MM = -1.0 * SQUARE_MM    # one square below rank 1, clear of the board
 
 # Homing. The limit switch trigger point is not the centre of a1; the offset
@@ -210,7 +212,11 @@ CHARGE_MOTION_TIME_TO_PLAYER = False
 # The Pi never generates step pulses. Linux is not real-time and will stall the
 # process for milliseconds, which loses steps and loses position. The Pi asks;
 # the MCU moves.
-SERIAL_PORT = "/dev/ttyACM0"
+# A classic Arduino Nano (FTDI or CH340 USB chip, like the one on our materials
+# list) shows up on the Pi as /dev/ttyUSB0. Boards with native USB (Uno, Nano
+# Every) show up as /dev/ttyACM0 instead. Run `ls /dev/tty*` with the board
+# plugged in to check.
+SERIAL_PORT = "/dev/ttyUSB0"
 SERIAL_BAUD = 115200
 SERIAL_TIMEOUT_S = 2.0
 

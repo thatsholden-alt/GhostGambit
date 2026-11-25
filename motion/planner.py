@@ -62,13 +62,14 @@ GOES. Two smaller retreats are available before the full graph search:
   1. Route drags around the OUTSIDE of the board (the lanes at index -1 and 8
      have pieces on one side only, or none at all) and accept the extra seconds.
   2. Shrink the piece bases. The lane clearance is
-     SQUARE_MM/2 - PIECE_BASE_MAX_MM = 28.575 - 26.0 = 2.575 mm per side today.
+     SQUARE_MM/2 - PIECE_BASE_MAX_MM = 25.4 - 22.0 = 3.4 mm per side today.
 Measure the pull-off distance on the mock-up before choosing.
 """
 
 import chess
 
 import config
+from motion.corexy import lane_xy, square_to_xy as square_xy  # noqa: F401
 
 
 # --- Constants that are NOT yet in config.py --------------------------------
@@ -90,7 +91,7 @@ CAPTURE_SLOT_Y0_MM = _BOARD_MID_Y_MM - _STRIP_SPAN_MM / 2.0
 CAPTURE_FIRST_SLOT = {chess.WHITE: 0, chess.BLACK: config.CAPTURE_SLOTS_PER_SIDE}
 
 # Two points count as the same point if they are closer than this. Not a
-# physical distance -- it exists because 3.5 * 57.15 computed two different ways
+# physical distance -- it exists because 3.5 * 50.8 computed two different ways
 # does not always land on the same float.
 _EPS_MM = 1e-6
 
@@ -122,29 +123,8 @@ class CaptureAreaFullError(PlannerError):
 # Geometry
 # ---------------------------------------------------------------------------
 #
-# motion/corexy.py owns the canonical version of square_xy() and lane_xy().
-# It is being written in parallel with this file, so the planner keeps its own
-# copy rather than importing a module that may not exist yet. COLLAPSE THESE
-# INTO corexy.py ONCE BOTH MODULES ARE IN. The arithmetic is fixed by the
-# coordinate system in config.py, so the two copies cannot drift silently --
-# if they ever disagree, one of them is simply wrong.
-
-
-def square_xy(square):
-    """Centre of a python-chess square (0..63, a1 == 0) in millimetres."""
-    return (chess.square_file(square) * config.SQUARE_MM,
-            chess.square_rank(square) * config.SQUARE_MM)
-
-
-def lane_xy(file_index, rank_index):
-    """A lane crossing on the half-square grid. Indices may be -1..BOARD_FILES.
-
-    Index f means "the lane between file f and file f+1", so -1 is the lane
-    running along the outside of the a file and 7 is the one along the outside
-    of the h file.
-    """
-    return ((file_index + 0.5) * config.SQUARE_MM,
-            (rank_index + 0.5) * config.SQUARE_MM)
+# square_xy() and lane_xy() come from motion/corexy.py (imported at the top),
+# so the board's coordinates are worked out in exactly one place.
 
 
 def _same_point(a, b):
@@ -325,11 +305,10 @@ def removal_path(victim_square, slot):
 def _classify_move(board, move):
     """Same answer game/rules.py's classify_move() gives, worked out locally.
 
-    THIS IS A DELIBERATE DUPLICATE. game/rules.py is being written at the same
-    time as this file, so importing it would mean the planner could not be
-    tested on its own. DELETE THIS FUNCTION AND IMPORT rules.classify_move()
-    ONCE BOTH MODULES EXIST -- the returned dictionary is deliberately the same
-    shape, so the swap is a one-line change.
+    DO NOT SWAP THIS FOR rules.classify_move(). That one refuses illegal moves,
+    and the planner has to plan some on purpose: when a player makes an illegal
+    move, state_machine.py slides the piece back to where it came from, and
+    that put-back (a pawn moving backwards, say) is not a legal chess move.
     """
     piece = board.piece_at(move.from_square)
     if piece is None:

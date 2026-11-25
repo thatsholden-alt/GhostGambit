@@ -45,6 +45,7 @@ import math
 import time
 
 import config
+from motion import corexy
 
 
 # ---------------------------------------------------------------------------
@@ -117,21 +118,6 @@ class ControllerError(MotionError):
 # ---------------------------------------------------------------------------
 # Small helpers -- pure functions, no hardware, easy to test
 # ---------------------------------------------------------------------------
-
-def segment_length_mm(points):
-    """Total path length through a list of (x, y) points, in millimetres.
-
-    motion/corexy.py has a path_length_mm() that does the same thing. This file
-    deliberately does not import it: the driver must keep working even if the
-    rest of motion/ is half-written, and a driver that cannot be imported is a
-    driver nobody can test.
-    """
-    total = 0.0
-    for i in range(1, len(points)):
-        x0, y0 = points[i - 1]
-        x1, y1 = points[i]
-        total += math.hypot(x1 - x0, y1 - y0)
-    return total
 
 
 def check_segment(segment):
@@ -341,7 +327,7 @@ class FakeMotionDriver(MotionDriver):
                 % (why or kind, gap_mm, self._x_mm, self._y_mm)
             )
 
-        length_mm = segment_length_mm(points)
+        length_mm = corexy.path_length_mm(points)
         self.distance_mm += length_mm
         self.sim_time_s += length_mm / speed_mms
 
@@ -513,7 +499,10 @@ class GrblMotionDriver(MotionDriver):
         self.wait_until_idle()
         self.set_magnet(kind == DRAG)
 
-        feed_mm_per_min = speed_mms * SECONDS_PER_MINUTE
+        # GRBL in CoreXY mode measures each move in motor space, which is
+        # sqrt(2) longer than the real carriage path, so a plain F would drag at
+        # about 71% of speed_mms. feedrate_for_speed_mms() undoes that.
+        feed_mm_per_min = corexy.feedrate_for_speed_mms(speed_mms) * SECONDS_PER_MINUTE
         for index in range(1, len(points)):
             x_mm, y_mm = points[index]
             if kind == DRAG:
@@ -699,10 +688,12 @@ class GrblMotionDriver(MotionDriver):
             self._wco = report["wco"]
         if report["wpos"] is not None:
             self._x_mm, self._y_mm = report["wpos"]
-        elif report["mpos"] is not None:
+        elif report["mpos"] is not None and self._wco is not None:
             # WPos = MPos - WCO. Board coordinates are work coordinates here,
             # so a report that only carries MPos has to be corrected by the
-            # last work offset we were told about.
+            # last work offset we were told about. Right after homing that
+            # offset is unknown (None), so an MPos-only report is skipped and
+            # the position home() set stands until GRBL reports the offset.
             self._x_mm = report["mpos"][0] - self._wco[0]
             self._y_mm = report["mpos"][1] - self._wco[1]
 

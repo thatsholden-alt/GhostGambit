@@ -32,17 +32,17 @@ def test_a1_is_the_origin():
 
 
 def test_h8_is_the_far_corner():
-    # 7 squares of 57.15 mm in each direction.
-    assert corexy.square_to_xy(chess.H8) == pytest.approx((400.05, 400.05), abs=TOL)
+    # 7 squares of 50.8 mm in each direction.
+    assert corexy.square_to_xy(chess.H8) == pytest.approx((355.6, 355.6), abs=TOL)
 
 
 def test_the_other_two_corners():
-    assert corexy.square_to_xy(chess.H1) == pytest.approx((400.05, 0.0), abs=TOL)
-    assert corexy.square_to_xy(chess.A8) == pytest.approx((0.0, 400.05), abs=TOL)
+    assert corexy.square_to_xy(chess.H1) == pytest.approx((355.6, 0.0), abs=TOL)
+    assert corexy.square_to_xy(chess.A8) == pytest.approx((0.0, 355.6), abs=TOL)
 
 
 def test_e4_is_four_files_right_and_three_ranks_up():
-    assert corexy.square_to_xy(chess.E4) == pytest.approx((228.6, 171.45), abs=TOL)
+    assert corexy.square_to_xy(chess.E4) == pytest.approx((203.2, 152.4), abs=TOL)
 
 
 def test_named_squares_off_the_diagonal():
@@ -50,10 +50,10 @@ def test_named_squares_off_the_diagonal():
     # transposed board cannot agree with the test by using the same wrong maths.
     # b7 is 1 file right and 6 ranks up; g2 is 6 files right and 1 rank up.
     assert corexy.square_to_xy(chess.parse_square("b7")) == pytest.approx(
-        (57.15, 342.9), abs=TOL
+        (50.8, 304.8), abs=TOL
     )
     assert corexy.square_to_xy(chess.parse_square("g2")) == pytest.approx(
-        (342.9, 57.15), abs=TOL
+        (304.8, 50.8), abs=TOL
     )
 
 
@@ -95,7 +95,7 @@ def test_file_rank_to_xy_rejects_off_board_indices():
 # ---------------------------------------------------------------------------
 
 def test_lane_north_east_of_a1():
-    assert corexy.lane_xy(0, 0) == pytest.approx((28.575, 28.575), abs=TOL)
+    assert corexy.lane_xy(0, 0) == pytest.approx((25.4, 25.4), abs=TOL)
 
 
 def test_lane_sits_halfway_between_two_square_centres():
@@ -164,7 +164,7 @@ def test_the_two_ends_of_the_lane_ring_are_not_mirror_images():
     assert corexy.lane_xy(-1, -1) == pytest.approx(
         (-config.SQUARE_MM / 2.0, -config.SQUARE_MM / 2.0), abs=TOL
     )
-    assert corexy.lane_xy(7, 7) == pytest.approx((428.625, 428.625), abs=TOL)
+    assert corexy.lane_xy(7, 7) == pytest.approx((381.0, 381.0), abs=TOL)
     east_edge_of_h_file = corexy.square_to_xy(chess.H1)[0] + config.SQUARE_MM / 2.0
     assert corexy.lane_xy(7, 0)[0] == pytest.approx(east_edge_of_h_file, abs=TOL)
     assert corexy.lane_xy(8, 0)[0] == pytest.approx(
@@ -177,10 +177,10 @@ def test_the_two_ends_of_the_lane_ring_are_not_mirror_images():
 def test_outer_ring_of_lanes_exists():
     # Rank -1 is the lane below rank 1. That is how a captured piece leaves the
     # board on its way to the capture area, so it has to be addressable.
-    assert corexy.lane_xy(-1, -1) == pytest.approx((-28.575, -28.575), abs=TOL)
-    assert corexy.lane_xy(8, 8) == pytest.approx((485.775, 485.775), abs=TOL)
-    assert corexy.lane_xy(3, -1) == pytest.approx((200.025, -28.575), abs=TOL)
-    assert corexy.lane_xy(-1, 4) == pytest.approx((-28.575, 257.175), abs=TOL)
+    assert corexy.lane_xy(-1, -1) == pytest.approx((-25.4, -25.4), abs=TOL)
+    assert corexy.lane_xy(8, 8) == pytest.approx((431.8, 431.8), abs=TOL)
+    assert corexy.lane_xy(3, -1) == pytest.approx((177.8, -25.4), abs=TOL)
+    assert corexy.lane_xy(-1, 4) == pytest.approx((-25.4, 228.6), abs=TOL)
 
 
 def test_all_lane_indices_from_minus_one_to_eight_are_accepted():
@@ -268,8 +268,8 @@ def test_full_board_diagonal_round_trips_through_motor_space():
     x0, y0 = corexy.square_to_xy(chess.A1)
     x1, y1 = corexy.square_to_xy(chess.H8)
     da, db = corexy.to_motor_deltas(x1 - x0, y1 - y0)
-    assert (da, db) == pytest.approx((800.1, 0.0), abs=TOL)
-    assert corexy.to_cartesian(da, db) == pytest.approx((400.05, 400.05), abs=TOL)
+    assert (da, db) == pytest.approx((711.2, 0.0), abs=TOL)
+    assert corexy.to_cartesian(da, db) == pytest.approx((355.6, 355.6), abs=TOL)
 
 
 # ---------------------------------------------------------------------------
@@ -330,8 +330,8 @@ def test_ab_path_length_is_sqrt_two_times_the_cartesian_path_length():
 # ---------------------------------------------------------------------------
 
 def test_one_square_of_travel_in_steps():
-    # 57.15 mm * 80 steps/mm.
-    assert corexy.mm_to_steps(config.SQUARE_MM) == 4572
+    # 50.8 mm * 80 steps/mm.
+    assert corexy.mm_to_steps(config.SQUARE_MM) == 4064
 
 
 def test_zero_mm_is_zero_steps():
@@ -413,7 +413,7 @@ def test_repeated_point_adds_nothing():
 
 
 def test_a_closed_loop_has_length_but_no_displacement():
-    points = [(0.0, 0.0), (57.15, 0.0), (57.15, 57.15), (0.0, 57.15), (0.0, 0.0)]
+    points = [(0.0, 0.0), (50.8, 0.0), (50.8, 50.8), (0.0, 50.8), (0.0, 0.0)]
     assert corexy.path_length_mm(points) == pytest.approx(4 * config.SQUARE_MM, abs=TOL)
 
 

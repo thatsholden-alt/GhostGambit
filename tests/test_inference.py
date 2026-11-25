@@ -10,7 +10,7 @@ of the module is that it must survive real positions and not just tidy ones.
 import chess
 import pytest
 
-from sensing import inference
+from sensing import inference, occupancy
 
 
 # --- helpers -----------------------------------------------------------------
@@ -31,7 +31,7 @@ def sensors_would_read(board, uci):
     on the wooden board.
     """
     board.push(chess.Move.from_uci(uci))
-    mask = inference._occupancy_from_board(board)
+    mask = occupancy.occupancy_from_board(board)
     board.pop()
     return mask
 
@@ -43,14 +43,14 @@ def bits_changed(mask_a, mask_b):
 # --- the mask itself ----------------------------------------------------------
 
 def test_bit_zero_is_a1_and_bit_63_is_h8():
-    mask = inference._occupancy_from_board(chess.Board())
+    mask = occupancy.occupancy_from_board(chess.Board())
     assert mask & (1 << chess.A1)
     assert mask & (1 << chess.H8)
     assert not mask & (1 << chess.E4)
 
 
 def test_starting_position_has_thirty_two_pieces():
-    mask = inference._occupancy_from_board(chess.Board())
+    mask = occupancy.occupancy_from_board(chess.Board())
     assert bin(mask).count("1") == 32
     assert mask <= inference.FULL_BOARD_MASK
 
@@ -81,7 +81,7 @@ def test_a_capture_changes_only_one_square_and_is_still_identified():
     # exactly ONE square change. A decoder that reads "one square changed" as
     # "a piece was lifted" has no idea a capture happened.
     board = board_after(["e4", "d5"])
-    before = inference._occupancy_from_board(board)
+    before = occupancy.occupancy_from_board(board)
     observed = sensors_would_read(board, "e4d5")
     assert bits_changed(before, observed) == 1
 
@@ -101,7 +101,7 @@ def test_en_passant_is_identified():
     # had to be told that.
     assert not observed & (1 << chess.D5)
     assert observed & (1 << chess.D6)
-    assert bits_changed(inference._occupancy_from_board(board), observed) == 3
+    assert bits_changed(occupancy.occupancy_from_board(board), observed) == 3
 
 
 def test_black_en_passant_is_identified_too():
@@ -146,7 +146,7 @@ def test_black_queenside_castling_is_identified():
     observed = sensors_would_read(board, "e8c8")
     move, reason = inference.infer_move(board, observed)
     assert move == chess.Move.from_uci("e8c8")
-    assert bits_changed(inference._occupancy_from_board(board), observed) == 4
+    assert bits_changed(occupancy.occupancy_from_board(board), observed) == 4
 
 
 # --- promotion ----------------------------------------------------------------
@@ -231,7 +231,7 @@ def test_an_unambiguous_move_in_the_same_position_still_works():
 
 def test_a_piece_knocked_onto_an_empty_square_names_both_squares():
     board = chess.Board()
-    observed = inference._occupancy_from_board(board)
+    observed = occupancy.occupancy_from_board(board)
     observed &= ~(1 << chess.B1)        # somebody's sleeve caught the knight
     observed |= 1 << chess.D4           # and it ended up in the middle
 
@@ -243,7 +243,7 @@ def test_a_piece_knocked_onto_an_empty_square_names_both_squares():
 
 def test_a_piece_that_simply_vanished_is_reported():
     board = chess.Board()
-    observed = inference._occupancy_from_board(board) & ~(1 << chess.A2)
+    observed = occupancy.occupancy_from_board(board) & ~(1 << chess.A2)
     move, reason = inference.infer_move(board, observed)
     assert move is None
     assert "a2 should have a piece" in reason
@@ -251,7 +251,7 @@ def test_a_piece_that_simply_vanished_is_reported():
 
 def test_board_unchanged_says_so_instead_of_listing_nothing():
     board = chess.Board()
-    move, reason = inference.infer_move(board, inference._occupancy_from_board(board))
+    move, reason = inference.infer_move(board, occupancy.occupancy_from_board(board))
     assert move is None
     assert "unchanged" in reason
 
@@ -259,7 +259,7 @@ def test_board_unchanged_says_so_instead_of_listing_nothing():
 def test_game_over_position_does_not_crash():
     board = board_after(["f3", "e5", "g4", "Qh4#"])
     assert board.is_game_over()
-    move, reason = inference.infer_move(board, inference._occupancy_from_board(board))
+    move, reason = inference.infer_move(board, occupancy.occupancy_from_board(board))
     assert move is None
     assert reason
 
@@ -279,7 +279,7 @@ def test_describe_mismatch_hints_the_closest_move_when_one_explains_most_of_it()
 
 def test_describe_mismatch_lists_plain_differences_when_no_move_is_close():
     board = chess.Board()
-    observed = inference._occupancy_from_board(board)
+    observed = occupancy.occupancy_from_board(board)
     observed &= ~(1 << chess.B1)
     observed |= 1 << chess.D4
     text = inference.describe_mismatch(board, observed)
@@ -295,7 +295,7 @@ def test_describe_mismatch_stays_short_enough_for_a_five_inch_screen():
 
 def test_describe_mismatch_on_an_untouched_board():
     board = chess.Board()
-    text = inference.describe_mismatch(board, inference._occupancy_from_board(board))
+    text = inference.describe_mismatch(board, occupancy.occupancy_from_board(board))
     assert "unchanged" in text
 
 
@@ -349,10 +349,10 @@ def test_no_legal_move_can_ever_reproduce_the_current_reading():
     board = board_after(["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6",
                          "O-O", "Be7", "Re1", "b5", "Bb3", "d6", "c3", "O-O"])
     while board.move_stack:
-        here = inference._occupancy_from_board(board)
+        here = occupancy.occupancy_from_board(board)
         for move in list(board.legal_moves):
             board.push(move)
-            after = inference._occupancy_from_board(board)
+            after = occupancy.occupancy_from_board(board)
             board.pop()
             assert after != here, "%s left the sensors unchanged" % move.uci()
         board.pop()
@@ -365,7 +365,7 @@ def test_a_hand_still_holding_the_piece_reads_as_a_finished_capture():
     # the completed capture. Pinned here so nobody "fixes" it in inference.py;
     # the fix belongs upstream, in requiring a settled reading plus a confirm.
     board = board_after(["e4", "d5"])
-    lifted = inference._occupancy_from_board(board) & ~(1 << chess.E4)
+    lifted = occupancy.occupancy_from_board(board) & ~(1 << chess.E4)
     completed = sensors_would_read(board, "e4d5")
     assert lifted == completed
 
@@ -383,7 +383,7 @@ def test_a_mask_that_is_not_a_whole_number_is_rejected():
     # float cannot hold 64 bits exactly, so the truncation produced a wholly
     # different board that the module then described with total confidence.
     board = chess.Board()
-    real = inference._occupancy_from_board(board)
+    real = occupancy.occupancy_from_board(board)
     with pytest.raises(ValueError):
         inference.infer_move(board, float(real))
     with pytest.raises(ValueError):

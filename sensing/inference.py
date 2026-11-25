@@ -55,6 +55,7 @@ light up the same sensor. See infer_move()'s promotion_default argument.
 import chess
 
 import config
+from sensing.occupancy import occupancy_from_board
 
 
 # One bit per square, and python-chess numbers squares 0..63 with a1 == 0, so
@@ -72,20 +73,6 @@ DEFAULT_PROMOTION = chess.QUEEN
 # "+N more". This is a screen-width limit for the 5 inch display, not a chess
 # fact; it should move to config.py once ui/ settles on a line length.
 MAX_SQUARES_LISTED = 4
-
-
-def _occupancy_from_board(board):
-    """The mask the sensor grid WOULD report for this position.
-
-    This is a private duplicate of sensing/occupancy.py's occupancy_from_board().
-    The two were written at the same time by different people; collapse this
-    copy and import that one once both modules exist.
-    """
-    mask = 0
-    for square in chess.SQUARES:
-        if board.piece_at(square) is not None:
-            mask |= 1 << square
-    return mask
 
 
 def infer_move(board, observed_mask, promotion_default=DEFAULT_PROMOTION):
@@ -110,13 +97,13 @@ def infer_move(board, observed_mask, promotion_default=DEFAULT_PROMOTION):
     # a square that was empty, a capture clears the origin, castling moves two
     # pieces. So an unchanged mask means nobody has moved yet, and saying that
     # plainly is friendlier than listing zero differences.
-    if observed_mask == _occupancy_from_board(board):
+    if observed_mask == occupancy_from_board(board):
         return None, "board unchanged - no move seen yet"
 
     candidates = []
     for move in legal_moves:
         board.push(move)
-        would_be = _occupancy_from_board(board)
+        would_be = occupancy_from_board(board)
         board.pop()
         if would_be == observed_mask:
             candidates.append(move)
@@ -155,7 +142,7 @@ def describe_mismatch(board, observed_mask):
     the common case of a real move plus a knocked-over piece.
     """
     observed_mask = _checked_mask(observed_mask)
-    here = _occupancy_from_board(board)
+    here = occupancy_from_board(board)
     if observed_mask == here:
         return "board unchanged - no move seen yet"
 
@@ -212,7 +199,7 @@ def _closest_legal_move(board, observed_mask):
     # never asking the generator to survive being moved out from under it.
     for move in list(board.legal_moves):
         board.push(move)
-        would_be = _occupancy_from_board(board)
+        would_be = occupancy_from_board(board)
         board.pop()
         distance = _bit_count(would_be ^ observed_mask)
         if best_distance is None or distance < best_distance:
