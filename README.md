@@ -30,3 +30,5 @@ python -m pytest tests
 | `motion/` | CoreXY math, routes between squares, the GRBL motor driver |
 | `sensing/` | Reading the square sensors and working out the human's move |
 | `tests/` | Automated checks |
+| `tools/` | Bench tests for the real hardware: `scan_test` (sensors), `gantry` (GRBL setup, calibration, moves) |
+| `hardware/` | Wiring sheet, reed switch template, GRBL settings, and the bring-up checklist |

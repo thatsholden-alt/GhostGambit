@@ -1,0 +1,52 @@
+; GRBL 1.1 settings for Ghost Gambit
+; CoreXY gantry, Arduino Nano, two A4988 drivers at 1/16 step, GT2 belt on
+; 20-tooth pulleys. Send them all with:
+;     python -m tools.gantry settings
+; Everything after a ';' is a comment and is not sent.
+
+$0=10          ; step pulse length, microseconds (the A4988 needs at least 1)
+$1=255         ; keep the motors powered when idle, so the carriage holds its place
+$2=0           ; step pulse invert mask
+$3=0           ; direction invert mask: set during the first jog test (checklist step 5)
+$4=0           ; A4988 ENABLE is active low, which is GRBL's default
+$5=0           ; limit pins: normally open switches wired to ground
+$6=0           ; probe pin invert (no probe)
+$10=1          ; status reports carry MPos; motion/driver.py adds the work offset itself
+$11=0.010      ; junction deviation, mm
+$12=0.002      ; arc tolerance, mm (no arcs are used)
+$13=0          ; report in millimetres
+$20=0          ; soft limits off until $130/$131 are measured
+$21=0          ; hard limits off during bring-up
+$22=1          ; homing on
+$23=3          ; home toward -X and -Y: the switches sit at the a1 corner
+$24=100        ; homing locate feed, mm/min (the slow second touch)
+$25=2000       ; homing seek feed, mm/min
+$26=250        ; homing switch debounce, ms
+$27=2.000      ; homing pull-off, mm
+$30=1000       ; spindle settings: not used, GRBL defaults
+$31=0
+$32=0          ; laser mode off
+
+; 200 steps/rev x 16 microsteps / (20 teeth x 2 mm) = 80 steps/mm.
+; Replace both with the number from `python -m tools.gantry steps x`.
+$100=80.000
+$101=80.000
+$102=80.000    ; no Z axis
+
+; Max speed, mm/min. 6000 = 100 mm/s, a safe start for 12 V / 350 mA motors.
+; Raise both by 1000 at a time until the motors skip, then back off 20%.
+$110=6000.000
+$111=6000.000
+$112=500.000
+
+; Acceleration, mm/s^2. GRBL has one value for travel and drag alike, so this
+; is set for the drag: too high and the piece slips off the magnet.
+$120=500.000
+$121=500.000
+$122=10.000
+
+; Max travel, mm. Used only once soft limits ($20) are on. Measure it: home,
+; jog to the far corner, and read the position.
+$130=420.000
+$131=420.000
+$132=1.000

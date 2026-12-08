@@ -38,46 +38,30 @@ FULL_BOARD_MASK = (1 << NUM_SQUARES) - 1
 
 # --- Wiring constants -------------------------------------------------------
 #
-# THESE SHOULD MOVE TO config.py once the sensor board is designed. They are
-# physical facts about hardware that does not exist yet, so putting provisional
-# numbers in config.py would make them look more decided than they are. When the
-# PCB is real, move all four of these across and delete them here.
+# THESE SHOULD MOVE TO config.py once the sensor board is wired. The pin numbers
+# are PROVISIONAL: pick the real ones when the board is built and change them
+# here.
 
-# Four MCP23017 I2C port expanders, 16 inputs each, 4 * 16 = 64 squares. The
-# address is strapped with the A0/A1/A2 pins, giving 0x20 through 0x27; we use
-# the bottom four.
-EXPANDER_ADDRESSES = (0x20, 0x21, 0x22, 0x23)
-EXPANDER_SQUARES = 16           # 8 pins on port A + 8 on port B
-
-# Bus 1 is the header I2C on every Pi since the model B rev 2.
-I2C_BUS_NUMBER = 1
-
-# Reed switches wired between the input pin and ground, with the expander's
-# internal pull-up on. An OPEN switch (no magnet) therefore floats HIGH and a
-# CLOSED switch (piece present) reads LOW, so the byte has to be inverted.
-# Wiring it this way needs no external resistors.
+# Four CD74HC4067 16-channel multiplexers (the materials list), 4 * 16 = 64
+# squares. All four share the same four select lines S0..S3, and each one's SIG
+# pin goes to its own Pi input. The Pi reads them, not the Arduino Nano, because
+# GRBL uses up the Nano's pins for the motors, limit switches and magnet.
 #
-# This flag also decides whether the internal pull-ups get switched on at all --
-# see _configure_expanders(). The two decisions are the same decision.
+# BCM GPIO numbers on the Pi header.
+MUX_SELECT_PINS = (5, 6, 13, 19)    # S0, S1, S2, S3 (S0 is the lowest bit)
+MUX_SIGNAL_PINS = (17, 27, 22, 23)  # SIG of mux 0, 1, 2, 3
+MUX_CHANNELS = 16
+
+# How long to wait after changing the select lines before reading. The chip
+# switches in well under a microsecond, so this is generous; a whole scan is
+# still 16 waits, a few milliseconds at most in Python.
+MUX_SETTLE_S = 10e-6
+
+# Reed switches wired between each mux channel and ground, with the Pi's
+# internal pull-up on the SIG pin. An OPEN switch (no magnet) reads HIGH and a
+# CLOSED switch (piece present) reads LOW. Wiring it this way needs no
+# external resistors.
 SENSOR_ACTIVE_LOW = True
-
-# MCP23017 register addresses, from the datasheet, with IOCON.BANK left at its
-# power-on default of 0.
-_REG_IODIRA = 0x00      # 1 = pin is an input
-_REG_IODIRB = 0x01
-_REG_GPPUA = 0x0C       # 1 = enable the 100k internal pull-up
-_REG_GPPUB = 0x0D
-_REG_GPIOA = 0x12       # reading this gives the pin states
-_REG_GPIOB = 0x13
-
-_ALL_INPUTS = 0xFF
-_ALL_PULLUPS_ON = 0xFF
-_ALL_PULLUPS_OFF = 0x00
-
-# One MCP23017 port is eight pins wide. A datasheet fact about the chip, not a
-# choice about our board, which is why it lives here and not in config.py.
-_PORT_BITS = 8
-_PORT_MASK = 0xFF
 
 
 def occupancy_from_board(board):
@@ -187,102 +171,65 @@ class FakeOccupancySensor(OccupancySensor):
         return self._mask
 
 
-class Mcp23017OccupancySensor(OccupancySensor):
-    """The real grid: 64 reed switches on four MCP23017 I2C port expanders.
+class MuxOccupancySensor(OccupancySensor):
+    """The real grid: 64 reed switches on four CD74HC4067 multiplexers.
 
-    Square numbering assumed by the wiring: expander 0 carries squares 0..15
-    (a1..h2), and within an expander port A carries the low 8 squares and port B
-    the high 8. That is a guess at a PCB nobody has laid out yet; when the board
-    is real, either wire it to match or change the bit assembly in read_raw().
+    Square numbering assumed by the wiring: mux m, channel c is square
+    m * 16 + c, so mux 0 carries a1..h2 and mux 3 carries a7..h8. When the board
+    is wired, either wire it to match or change the arithmetic in read_raw().
 
-    All the I2C traffic goes through _read_register() and _write_register(), so
-    the rest of the class is ordinary arithmetic that can be tested by passing a
-    stand-in bus object to the constructor.
+    select_pins and signal_pins are passed in by the tests. On the Pi, leave
+    them out and the class opens the real pins itself. Each select pin needs a
+    settable .value (0 or 1); each signal pin's .value must be 1 when the
+    selected square holds a piece. gpiozero does that flip for us: with
+    pull_up=True it reports a LOW pin (switch closed) as 1.
     """
 
-    def __init__(self, bus=None, bus_number=I2C_BUS_NUMBER,
-                 addresses=EXPANDER_ADDRESSES, active_low=SENSOR_ACTIVE_LOW):
-        self.addresses = tuple(addresses)
-        self.active_low = active_low
-        if len(self.addresses) * EXPANDER_SQUARES != NUM_SQUARES:
+    def __init__(self, select_pins=None, signal_pins=None,
+                 active_low=SENSOR_ACTIVE_LOW, sleep=time.sleep):
+        self._owns_pins = select_pins is None and signal_pins is None
+        if self._owns_pins:
+            # gpiozero is imported HERE and not at the top of the file. It only
+            # works on a Pi, and this module has to import on a Windows laptop
+            # with nothing plugged in, or no test in the project could run.
+            # (gpiozero comes with Raspberry Pi OS and works on the Pi 5, where
+            # the older RPi.GPIO library does not.)
+            from gpiozero import DigitalInputDevice, DigitalOutputDevice
+            select_pins = [DigitalOutputDevice(pin) for pin in MUX_SELECT_PINS]
+            signal_pins = [DigitalInputDevice(pin, pull_up=active_low)
+                           for pin in MUX_SIGNAL_PINS]
+        elif select_pins is None or signal_pins is None:
+            raise ValueError("pass both select_pins and signal_pins, or neither")
+
+        self._select = list(select_pins)
+        self._signal = list(signal_pins)
+        self._sleep = sleep
+        if (1 << len(self._select)) != MUX_CHANNELS:
+            raise ValueError("a CD74HC4067 needs 4 select pins, got %d" % len(self._select))
+        if len(self._signal) * MUX_CHANNELS != NUM_SQUARES:
             raise ValueError(
-                "%d expanders * %d pins does not cover %d squares"
-                % (len(self.addresses), EXPANDER_SQUARES, NUM_SQUARES)
+                "%d muxes * %d channels does not cover %d squares"
+                % (len(self._signal), MUX_CHANNELS, NUM_SQUARES)
             )
-
-        if bus is not None:
-            # A caller (a test, or a future multi-device bus manager) supplied
-            # an already-open bus, so do not open another one -- and remember
-            # that it is not ours to close.
-            self._bus = bus
-            self._owns_bus = False
-        else:
-            # smbus is imported HERE and not at the top of the file. It only
-            # installs on a Linux machine with an I2C bus, and this module has
-            # to import on a Windows laptop with nothing plugged in, or no test
-            # in the project could run before December.
-            try:
-                import smbus2 as smbus
-            except ImportError:
-                import smbus
-            self._bus = smbus.SMBus(bus_number)
-            self._owns_bus = True
-
-        self._configure_expanders()
-
-    def _read_register(self, address, register):
-        """The only place this class reads I2C."""
-        return self._bus.read_byte_data(address, register)
-
-    def _write_register(self, address, register, value):
-        """The only place this class writes I2C."""
-        self._bus.write_byte_data(address, register, value)
-
-    def _configure_expanders(self):
-        """Make every pin an input, with the pull-ups on only if we need them.
-
-        The MCP23017's internal resistor pulls UP, toward VDD, and the chip has
-        no internal pull-down at all. So the pull-up belongs to the active-low
-        wiring (switch between pin and ground) and ONLY to it. Leaving it on for
-        active-high wiring would hold every pin high whether its switch was
-        closed or not, and the board would read as permanently full -- so an
-        active-high PCB has to bring its own external pull-down resistors.
-        """
-        pullups = _ALL_PULLUPS_ON if self.active_low else _ALL_PULLUPS_OFF
-        for address in self.addresses:
-            self._write_register(address, _REG_IODIRA, _ALL_INPUTS)
-            self._write_register(address, _REG_IODIRB, _ALL_INPUTS)
-            self._write_register(address, _REG_GPPUA, pullups)
-            self._write_register(address, _REG_GPPUB, pullups)
 
     def read_raw(self):
         mask = 0
-        for expander, address in enumerate(self.addresses):
-            # Clamp each port to eight bits before using it. A real SMBus read
-            # can only return 0..255, but a stand-in bus or a future backend
-            # might not: on the active-low path the inversion below would
-            # silently truncate an oversized value, while on the active-high
-            # path the surplus bits would slide up into the NEXT expander's
-            # squares and report pieces that are not there. Same clamp, both
-            # paths, so read_raw() can never hand out a mask wider than 64 bits.
-            port_a = self._read_register(address, _REG_GPIOA) & _PORT_MASK
-            port_b = self._read_register(address, _REG_GPIOB) & _PORT_MASK
-            sixteen = (port_b << _PORT_BITS) | port_a
-            if self.active_low:
-                # A closed switch pulls its pin to ground, so 0 means "piece".
-                sixteen = ~sixteen & 0xFFFF
-            mask |= sixteen << (expander * EXPANDER_SQUARES)
+        for channel in range(MUX_CHANNELS):
+            # Put the channel number on S0..S3, S0 being the lowest bit. All
+            # four muxes switch together, so one channel covers 4 squares.
+            for bit, pin in enumerate(self._select):
+                pin.value = (channel >> bit) & 1
+            self._sleep(MUX_SETTLE_S)
+            for mux, pin in enumerate(self._signal):
+                if pin.value:
+                    mask |= 1 << (mux * MUX_CHANNELS + channel)
         return mask
 
     def close(self):
-        """Close the I2C bus, but only if this object is the one that opened it.
-
-        A caller who handed us a bus is probably still using it for something
-        else, and a sensor quietly closing it out from under them would be a
-        miserable bug to track down.
-        """
-        if self._owns_bus:
-            self._bus.close()
+        """Release the pins, but only if this object is the one that opened them."""
+        if self._owns_pins:
+            for pin in self._select + self._signal:
+                pin.close()
 
 
 class Debouncer(object):
@@ -376,4 +323,4 @@ def make_occupancy_sensor(**kwargs):
     """Return the fake or the real sensor, per config.USE_FAKE_HARDWARE."""
     if config.USE_FAKE_HARDWARE:
         return FakeOccupancySensor(**kwargs)
-    return Mcp23017OccupancySensor(**kwargs)
+    return MuxOccupancySensor(**kwargs)

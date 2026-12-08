@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reed switch template</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #1d1a24; --muted: #5d5868; --line: #cfcad8; --accent: #6b3fa0; --tint: #f4f0fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: var(--ink); font: 10.5pt/1.4 "IBM Plex Sans", "Segoe UI", sans-serif; }
+  .controls { max-width: 7.5in; margin: 0 auto; padding: 0.4in 0 0.2in; }
+  .controls h1 { font-size: 20pt; margin: 0 0 4pt; }
+  .controls p { margin: 0 0 6pt; color: var(--muted); }
+  .controls ol { margin: 4pt 0 10pt; padding-left: 18pt; }
+  .row { display: flex; flex-wrap: wrap; gap: 8pt 16pt; align-items: center; padding: 8pt 10pt; border: 1px solid var(--line); background: var(--tint); }
+  label { white-space: nowrap; }
+  input[type=number] { width: 5em; }
+  .sheet { width: 7.5in; height: 10in; margin: 0 auto 0.3in; padding-top: 0.05in; border: 1px dashed var(--line); overflow: hidden; }
+  .sheet h2 { font-size: 11pt; margin: 0 0 2pt; }
+  .sheet .sub { font-size: 8.5pt; color: var(--muted); margin: 0 0 4pt; }
+  svg text { font-family: "IBM Plex Sans", "Segoe UI", sans-serif; }
+  @media (max-width: 760px) { .controls { padding: 16px; } .sheet { transform-origin: top left; } }
+  @page { size: letter; margin: 0.5in; }
+  @media print {
+    .controls { display: none; }
+    .sheet { border: 0; margin: 0; break-after: page; }
+  }
+</style>
+</head>
+<body>
+
+<div class="controls">
+  <h1>Reed switch template</h1>
+  <p>True-size placement sheets: one 2 in square per square on the board, with the outline of the 2.5 × 14 mm switch where it gets glued and the mux channel it wires to.</p>
+  <ol>
+    <li>Find the switch position first: tape one switch down, slide a piece over it, and note where it triggers every time. Put that distance in "Switch offset" below.</li>
+    <li>Print with Scale set to 100% (Chrome: More settings, Scale, Default or 100). Check the 100 mm bar on page 1 with a ruler before cutting anything.</li>
+    <li>Cut each sheet on its outer square lines and tape the sheets edge to edge, matching the "joins page" labels.</li>
+  </ol>
+  <div class="row">
+    <label>Board <select id="board"><option value="8">Full 8 × 8</option><option value="4">4 × 4 mock-up</option></select></label>
+    <label>Switch runs <select id="orient"><option value="file">left–right</option><option value="rank">up–down</option></select></label>
+    <label>Switch offset <input id="offset" type="number" step="0.5" value="0"> mm</label>
+    <label><input id="mirror" type="checkbox"> Mirror (gluing to the underside, seen from below)</label>
+  </div>
+</div>
+
+<div id="sheets"></div>
+
+<script>
+  var SQ = 50.8;            // config.SQUARE_MM: 2.0 in
+  var SW_L = 14, SW_W = 2.5, LEAD = 7;
+  var EDGE = 5;             // mm of margin around each tile for the edge labels
+  var FILES = "abcdefgh";
+  var NS = "http://www.w3.org/2000/svg";
+
+  function el(name, attrs, text) {
+    var node = document.createElementNS(NS, name);
+    for (var key in attrs) node.setAttribute(key, attrs[key]);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function chunks(list, size) {
+    var out = [];
+    for (var i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+    return out;
+  }
+  function range(n) { var out = []; for (var i = 0; i < n; i++) out.push(i); return out; }
+  function label(file, rank, size) {
+    var bit = rank * size + file;
+    return size === 8 ? "mux " + Math.floor(bit / 16) + " · C" + (bit % 16) : "C" + bit;
+  }
+
+  function build() {
+    var size = +document.getElementById("board").value;
+    var alongFiles = document.getElementById("orient").value === "file";
+    var offset = parseFloat(document.getElementById("offset").value) || 0;
+    var mirror = document.getElementById("mirror").checked;
+
+    var files = range(size);
+    if (mirror) files.reverse();        // seen from below, h is on the left
+    var fileGroups = chunks(files, 3);  // 3 squares = 6 in across
+    var rankGroups = chunks(range(size), 4).reverse();  // top of the board first
+    var pages = [];
+    rankGroups.forEach(function (ranks, row) {
+      fileGroups.forEach(function (group, col) { pages.push({ ranks: ranks, files: group, row: row, col: col }); });
+    });
+    function pageAt(row, col) {
+      for (var i = 0; i < pages.length; i++) if (pages[i].row === row && pages[i].col === col) return i + 1;
+      return null;
+    }
+
+    var host = document.getElementById("sheets");
+    host.innerHTML = "";
+    pages.forEach(function (page, index) {
+      var sheet = document.createElement("div");
+      sheet.className = "sheet";
+      var fileText = FILES[page.files[0]] + (page.files.length > 1 ? "–" + FILES[page.files[page.files.length - 1]] : "");
+      var ranks = page.ranks;
+      sheet.innerHTML = "<h2>Reed switch template · page " + (index + 1) + " of " + pages.length +
+        " · files " + fileText + ", ranks " + (ranks[0] + 1) + "–" + (ranks[ranks.length - 1] + 1) + "</h2>" +
+        "<p class='sub'>" + (size === 8 ? "Full board" : "4 × 4 mock-up") + ", 2.0 in squares, switch " +
+        (alongFiles ? "left–right" : "up–down") + ", offset " + offset + " mm" +
+        (mirror ? ", MIRRORED for the underside" : ", seen from above, White at the bottom") + "</p>";
+
+      var w = page.files.length * SQ, h = ranks.length * SQ;
+      var svg = el("svg", { width: (w + 2 * EDGE) + "mm", height: (h + 2 * EDGE) + "mm",
+                            viewBox: [0, 0, w + 2 * EDGE, h + 2 * EDGE].join(" ") });
+      var rowsTopDown = ranks.slice().reverse();
+      rowsTopDown.forEach(function (rank, r) {
+        page.files.forEach(function (file, c) {
+          var x = EDGE + c * SQ, y = EDGE + r * SQ, cx = x + SQ / 2, cy = y + SQ / 2;
+          svg.appendChild(el("rect", { x: x, y: y, width: SQ, height: SQ, fill: "none", stroke: "#1d1a24", "stroke-width": 0.35 }));
+          svg.appendChild(el("text", { x: x + 2, y: y + 5, "font-size": 4, "font-weight": 700, fill: "#1d1a24" }, FILES[file] + (rank + 1)));
+          svg.appendChild(el("text", { x: x + 2, y: y + 9.5, "font-size": 3, fill: "#5d5868" }, label(file, rank, size)));
+          // piece centre
+          svg.appendChild(el("path", { d: "M" + (cx - 4) + " " + cy + " h8 M" + cx + " " + (cy - 4) + " v8", stroke: "#cfcad8", "stroke-width": 0.3 }));
+          // the switch: glass body plus leads, centre shifted by the offset along its length
+          var sx = cx + (alongFiles ? offset : 0), sy = cy + (alongFiles ? 0 : -offset);
+          var bw = alongFiles ? SW_L : SW_W, bh = alongFiles ? SW_W : SW_L;
+          svg.appendChild(el("rect", { x: sx - bw / 2, y: sy - bh / 2, width: bw, height: bh, rx: 1.2,
+                                        fill: "#f4f0fa", stroke: "#6b3fa0", "stroke-width": 0.4 }));
+          var lead = alongFiles
+            ? "M" + (sx - SW_L / 2 - LEAD) + " " + sy + " h" + LEAD + " M" + (sx + SW_L / 2) + " " + sy + " h" + LEAD
+            : "M" + sx + " " + (sy - SW_L / 2 - LEAD) + " v" + LEAD + " M" + sx + " " + (sy + SW_L / 2) + " v" + LEAD;
+          svg.appendChild(el("path", { d: lead, stroke: "#6b3fa0", "stroke-width": 0.4 }));
+        });
+      });
+      // which page sits on each side
+      var joins = [[pageAt(page.row - 1, page.col), (w / 2 + EDGE), 3.5, 0],
+                   [pageAt(page.row + 1, page.col), (w / 2 + EDGE), h + 2 * EDGE - 1.2, 0],
+                   [pageAt(page.row, page.col - 1), 3.5, (h / 2 + EDGE), -90],
+                   [pageAt(page.row, page.col + 1), w + 2 * EDGE - 1.5, (h / 2 + EDGE), 90]];
+      joins.forEach(function (j) {
+        if (!j[0]) return;
+        svg.appendChild(el("text", { x: j[1], y: j[2], "font-size": 3, fill: "#5d5868", "text-anchor": "middle",
+                                      transform: "rotate(" + j[3] + " " + j[1] + " " + j[2] + ")" }, "joins page " + j[0]));
+      });
+      sheet.appendChild(svg);
+
+      // scale check bars
+      var bars = el("svg", { width: "120mm", height: "16mm", viewBox: "0 0 120 16" });
+      bars.appendChild(el("path", { d: "M5 4 h100 M5 2 v4 M105 2 v4", stroke: "#1d1a24", "stroke-width": 0.4 }));
+      bars.appendChild(el("text", { x: 5, y: 9.5, "font-size": 3, fill: "#1d1a24" }, "This bar must measure exactly 100 mm"));
+      bars.appendChild(el("path", { d: "M5 12 h50.8 M5 10.5 v3 M55.8 10.5 v3", stroke: "#1d1a24", "stroke-width": 0.4 }));
+      bars.appendChild(el("text", { x: 58, y: 13, "font-size": 3, fill: "#1d1a24" }, "and this one exactly 2.000 in"));
+      sheet.appendChild(bars);
+      host.appendChild(sheet);
+    });
+  }
+
+  ["board", "orient", "offset", "mirror"].forEach(function (id) {
+    document.getElementById(id).addEventListener("input", build);
+    document.getElementById(id).addEventListener("change", build);
+  });
+  build();
+</script>
+</body>
+</html>

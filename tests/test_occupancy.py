@@ -1,6 +1,6 @@
 """Tests for the occupancy grid and its debounce filter.
 
-Runs on a bare laptop: no I2C, no smbus, no sensor board, and -- importantly --
+Runs on a bare laptop: no GPIO, no gpiozero, no sensor board, and -- importantly --
 no sleeping. The debounce tests drive a hand-cranked clock instead of waiting,
 so the whole file finishes in milliseconds.
 
@@ -226,156 +226,120 @@ def test_factory_returns_the_fake_when_the_flag_is_on(monkeypatch):
     assert isinstance(occupancy.make_occupancy_sensor(), occupancy.FakeOccupancySensor)
 
 
-def test_smbus_is_never_imported_at_module_scope():
-    # The entire project has to import on a Windows laptop with no I2C bus. If
-    # smbus ever creeps up to the top of sensing/occupancy.py it would land as a
-    # module-level name here, and every test in the repo would stop collecting.
-    assert not hasattr(occupancy, "smbus")
-    assert not hasattr(occupancy, "smbus2")
+def test_gpiozero_is_never_imported_at_module_scope():
+    # The entire project has to import on a Windows laptop with no GPIO pins. If
+    # gpiozero ever creeps up to the top of sensing/occupancy.py it would land
+    # as a module-level name here, and every test in the repo would stop
+    # collecting.
+    assert not hasattr(occupancy, "gpiozero")
 
 
-class FakeI2CBus(object):
-    """Stands in for smbus. Registers are a dict keyed by (address, register)."""
+class FakeSelectPin(object):
+    """Stands in for a gpiozero output: remembers the last value set."""
 
-    def __init__(self, default=0xFF):
-        self.default = default          # all pins high == all switches open
-        self.registers = {}
-        self.writes = []
+    def __init__(self):
+        self.value = 0
         self.closed = False
 
-    def read_byte_data(self, address, register):
-        return self.registers.get((address, register), self.default)
+    def close(self):
+        self.closed = True
 
-    def write_byte_data(self, address, register, value):
-        self.writes.append((address, register, value))
-        self.registers[(address, register)] = value
+
+class FakeMuxBoard(object):
+    """Four fake muxes on shared select pins, over a set of occupied squares."""
+
+    def __init__(self, occupied=()):
+        self.occupied = set(occupied)
+        self.select = [FakeSelectPin() for _ in range(4)]
+        self.signal = [FakeSignalPin(self, mux) for mux in range(4)]
+
+    def channel(self):
+        return sum(pin.value << bit for bit, pin in enumerate(self.select))
+
+    def sensor(self, **kwargs):
+        return occupancy.MuxOccupancySensor(
+            select_pins=self.select, signal_pins=self.signal,
+            sleep=lambda _s: None, **kwargs)
+
+
+class FakeSignalPin(object):
+    """Stands in for a gpiozero input: 1 when the selected square has a piece."""
+
+    def __init__(self, board, mux):
+        self.board = board
+        self.mux = mux
+        self.closed = False
+
+    @property
+    def value(self):
+        square = self.mux * occupancy.MUX_CHANNELS + self.board.channel()
+        return 1 if square in self.board.occupied else 0
 
     def close(self):
         self.closed = True
 
 
 def test_factory_builds_the_real_sensor_when_the_flag_is_off(monkeypatch):
-    # The previous version of this test wrapped the call in
-    # "except Exception: return", so it passed no matter what went wrong --
-    # including the real class having been renamed out from under the factory.
-    # Handing in a stand-in bus lets the real branch run all the way through on
-    # a laptop, so the assertion below actually means something.
     monkeypatch.setattr(config, "USE_FAKE_HARDWARE", False)
-    sensor = occupancy.make_occupancy_sensor(bus=FakeI2CBus())
-    assert isinstance(sensor, occupancy.Mcp23017OccupancySensor)
+    board = FakeMuxBoard()
+    sensor = occupancy.make_occupancy_sensor(
+        select_pins=board.select, signal_pins=board.signal)
+    assert isinstance(sensor, occupancy.MuxOccupancySensor)
     assert not isinstance(sensor, occupancy.FakeOccupancySensor)
 
 
-def test_real_sensor_configures_every_expander_as_pulled_up_inputs():
-    bus = FakeI2CBus()
-    occupancy.Mcp23017OccupancySensor(bus=bus)
-    for address in occupancy.EXPANDER_ADDRESSES:
-        written = dict((reg, val) for (addr, reg, val) in bus.writes if addr == address)
-        assert written[occupancy._REG_IODIRA] == 0xFF
-        assert written[occupancy._REG_IODIRB] == 0xFF
-        assert written[occupancy._REG_GPPUA] == 0xFF
-        assert written[occupancy._REG_GPPUB] == 0xFF
+def test_mux_sensor_reads_an_empty_board_as_zero():
+    assert FakeMuxBoard().sensor().read_raw() == 0
 
 
-def test_real_sensor_reads_an_empty_board_as_zero():
-    # Every switch open, every pin pulled high, active low -> nothing occupied.
-    sensor = occupancy.Mcp23017OccupancySensor(bus=FakeI2CBus(default=0xFF))
-    assert sensor.read_raw() == 0
+def test_mux_sensor_reads_a_full_board():
+    board = FakeMuxBoard(occupied=range(64))
+    assert board.sensor().read_raw() == occupancy.FULL_BOARD_MASK
 
 
-def test_real_sensor_reads_all_switches_closed_as_a_full_board():
-    sensor = occupancy.Mcp23017OccupancySensor(bus=FakeI2CBus(default=0x00))
-    assert sensor.read_raw() == occupancy.FULL_BOARD_MASK
+def test_mux_sensor_reads_the_starting_position():
+    start = chess.Board()
+    board = FakeMuxBoard(occupied=occupancy.squares_in_mask(
+        occupancy.occupancy_from_board(start)))
+    assert board.sensor().read_raw() == occupancy.occupancy_from_board(start)
 
 
-def test_real_sensor_puts_expander_zero_port_a_bit_zero_on_square_a1():
-    bus = FakeI2CBus(default=0xFF)
-    # Pull bit 0 of the first expander's port A low: switch closed on a1.
-    bus.registers[(occupancy.EXPANDER_ADDRESSES[0], occupancy._REG_GPIOA)] = 0xFE
-    sensor = occupancy.Mcp23017OccupancySensor(bus=bus)
-    assert sensor.read_raw() == 1 << chess.A1
-
-
-def test_real_sensor_puts_the_last_expander_port_b_bit_seven_on_square_h8():
-    bus = FakeI2CBus(default=0xFF)
-    bus.registers[(occupancy.EXPANDER_ADDRESSES[-1], occupancy._REG_GPIOB)] = 0x7F
-    sensor = occupancy.Mcp23017OccupancySensor(bus=bus)
-    assert sensor.read_raw() == 1 << chess.H8
-
-
-def test_every_expander_pin_lands_on_its_own_square():
-    # Two spot checks are not enough for a 64-way mapping: a swapped port A/B,
-    # or expanders enumerated backwards, would sail past a1-and-h8-only test.
-    # Drive exactly one pin low at a time and insist on exactly one bit out.
+def test_every_mux_channel_lands_on_its_own_square():
+    # Two spot checks are not enough for a 64-way mapping: select bits in the
+    # wrong order, or muxes counted backwards, would pass an a1-and-h8 test.
+    # Put one piece down at a time and insist on exactly one bit out.
     for square in range(64):
-        expander, within = divmod(square, occupancy.EXPANDER_SQUARES)
-        register = occupancy._REG_GPIOA if within < 8 else occupancy._REG_GPIOB
-        bus = FakeI2CBus(default=0xFF)
-        bus.registers[(occupancy.EXPANDER_ADDRESSES[expander], register)] = (
-            0xFF & ~(1 << (within % 8))
-        )
-        sensor = occupancy.Mcp23017OccupancySensor(bus=bus)
-        got = sensor.read_raw()
+        got = FakeMuxBoard(occupied=[square]).sensor().read_raw()
         assert got == 1 << square, (
-            "square %d came back as\n%s" % (square, occupancy.format_mask(got))
+            "square %d came back as:%s" % (square, occupancy.format_mask(got))
         )
 
 
-def test_real_sensor_can_be_wired_active_high_instead():
-    bus = FakeI2CBus(default=0x00)
-    sensor = occupancy.Mcp23017OccupancySensor(bus=bus, active_low=False)
-    assert sensor.read_raw() == 0
+def test_mux_sensor_waits_for_the_mux_to_settle_on_every_channel():
+    board = FakeMuxBoard()
+    waits = []
+    sensor = occupancy.MuxOccupancySensor(
+        select_pins=board.select, signal_pins=board.signal, sleep=waits.append)
+    sensor.read_raw()
+    assert waits == [occupancy.MUX_SETTLE_S] * occupancy.MUX_CHANNELS
 
 
-def test_active_high_wiring_reads_a_pin_that_is_high_as_occupied():
-    # The other half of the active-high case. Testing only the all-zero
-    # direction would still pass if read_raw() had stopped reading the bus.
-    bus = FakeI2CBus(default=0xFF)
-    sensor = occupancy.Mcp23017OccupancySensor(bus=bus, active_low=False)
-    assert sensor.read_raw() == occupancy.FULL_BOARD_MASK
+def test_closing_leaves_pins_somebody_else_owns_open():
+    board = FakeMuxBoard()
+    board.sensor().close()
+    assert not any(pin.closed for pin in board.select + board.signal)
 
 
-def test_active_high_wiring_leaves_the_internal_pullups_switched_off():
-    # Regression guard. The class used to turn the pull-ups on unconditionally.
-    # The MCP23017's internal resistor pulls toward VDD and the chip has no
-    # pull-down, so on an active-high board that holds every pin high forever
-    # and read_raw() reports a permanently full board -- a fault that would
-    # look like a dead sensor grid and take a day to find on the bench.
-    bus = FakeI2CBus(default=0xFF)
-    occupancy.Mcp23017OccupancySensor(bus=bus, active_low=False)
-    for address in occupancy.EXPANDER_ADDRESSES:
-        written = dict((reg, val) for (addr, reg, val) in bus.writes if addr == address)
-        assert written[occupancy._REG_GPPUA] == 0x00
-        assert written[occupancy._REG_GPPUB] == 0x00
-        # Still inputs, though.
-        assert written[occupancy._REG_IODIRA] == 0xFF
-        assert written[occupancy._REG_IODIRB] == 0xFF
-
-
-def test_a_port_read_wider_than_a_byte_cannot_spill_onto_other_squares():
-    # A bus that hands back more than eight bits must not corrupt the squares
-    # belonging to the next expander, and must never produce a mask that does
-    # not fit on a chessboard.
-    bus = FakeI2CBus(default=0x00)
-    bus.registers[(occupancy.EXPANDER_ADDRESSES[0], occupancy._REG_GPIOB)] = 0xFFFF
-    sensor = occupancy.Mcp23017OccupancySensor(bus=bus, active_low=False)
-    mask = sensor.read_raw()
-    assert mask <= occupancy.FULL_BOARD_MASK
-    assert mask == 0xFF00        # squares 8..15 only, nothing above them
-
-
-def test_closing_leaves_a_bus_somebody_else_owns_open():
-    # A bus handed in from outside may be shared with other devices, so the
-    # sensor must not close it. Only a bus this object opened is its to close.
-    bus = FakeI2CBus()
-    sensor = occupancy.Mcp23017OccupancySensor(bus=bus)
-    sensor.close()
-    assert not bus.closed
-
-
-def test_real_sensor_rejects_a_set_of_expanders_that_cannot_cover_the_board():
+def test_mux_sensor_rejects_wiring_that_cannot_cover_the_board():
+    board = FakeMuxBoard()
     with pytest.raises(ValueError):
-        occupancy.Mcp23017OccupancySensor(bus=FakeI2CBus(), addresses=(0x20, 0x21))
+        occupancy.MuxOccupancySensor(select_pins=board.select,
+                                     signal_pins=board.signal[:2])
+    with pytest.raises(ValueError):
+        occupancy.MuxOccupancySensor(select_pins=board.select[:3],
+                                     signal_pins=board.signal)
+    with pytest.raises(ValueError):
+        occupancy.MuxOccupancySensor(select_pins=board.select)
 
 
 # ---------------------------------------------------------------------------

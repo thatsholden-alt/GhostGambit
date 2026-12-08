@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost Gambit wiring</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #1d1a24; --muted: #5d5868; --line: #cfcad8; --accent: #6b3fa0; --tint: #f4f0fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: var(--ink); font: 10.5pt/1.4 "IBM Plex Sans", "Segoe UI", sans-serif; }
+  main { max-width: 7.5in; margin: 0 auto; padding: 0.4in 0; }
+  h1 { font-size: 20pt; margin: 0 0 4pt; }
+  h2 { font-size: 12.5pt; margin: 18pt 0 6pt; padding-top: 6pt; border-top: 2px solid var(--accent); }
+  p { margin: 0 0 6pt; }
+  .lede { color: var(--muted); }
+  code, .mono { font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9.5pt; }
+  table { width: 100%; border-collapse: collapse; margin: 4pt 0 8pt; }
+  th, td { text-align: left; vertical-align: top; padding: 3pt 6pt; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; background: var(--tint); }
+  td:first-child { white-space: nowrap; font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9.5pt; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18pt; }
+  .note { border-left: 3px solid var(--accent); padding: 2pt 8pt; margin: 6pt 0; }
+  section { break-inside: avoid; }
+  .page { break-before: page; }
+  svg { width: 100%; height: auto; display: block; margin: 6pt 0; }
+  svg text { font-family: "IBM Plex Sans", "Segoe UI", sans-serif; fill: var(--ink); }
+  svg .box { fill: #fff; stroke: var(--ink); stroke-width: 1.5; }
+  svg .hot { fill: var(--tint); stroke: var(--accent); stroke-width: 1.5; }
+  svg .wire { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+  svg .power { fill: none; stroke: var(--accent); stroke-width: 2; }
+  svg .t { font-size: 13px; font-weight: 700; }
+  svg .s { font-size: 10.5px; fill: var(--muted); }
+  svg .w { font-size: 10px; }
+  .grid { display: grid; gap: 0; border: 1.5px solid var(--ink); margin: 4pt 0 8pt; }
+  .grid div { border: 1px solid var(--line); padding: 3pt 4pt; font-size: 8.5pt; line-height: 1.2; min-height: 34pt; }
+  .grid div b { display: block; font-size: 10pt; }
+  .grid .dark { background: var(--tint); }
+  .grid .m0 { border-left: 4px solid #6b3fa0; }
+  .grid .m1 { border-left: 4px solid #2f7d6d; }
+  .grid .m2 { border-left: 4px solid #b5651d; }
+  .grid .m3 { border-left: 4px solid #3b6fb6; }
+  .key span { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 10px; vertical-align: -1px; }
+  @media (max-width: 640px) { .two { grid-template-columns: 1fr; } main { padding: 16px; } }
+  @page { size: letter; margin: 0.5in; }
+  @media print { main { padding: 0; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Ghost Gambit wiring</h1>
+<p class="lede">Every wire, pin and square in one place. The Pi pin numbers match <code>sensing/occupancy.py</code>, and the Nano pins are GRBL 1.1's own pin map. If a pin changes, change the code and this sheet together.</p>
+
+<section>
+<h2>The Pi runs the game and reads the squares; the Nano runs the motors and the magnet</h2>
+<svg viewBox="0 0 760 470" role="img" aria-label="Block diagram: Raspberry Pi 5 connects by USB to the Arduino Nano and by GPIO to four multiplexers that read 64 reed switches. The Nano drives two A4988 stepper drivers, reads two limit switches, and switches the electromagnet through a TIP120. A 12 volt supply powers the drivers and the magnet.">
+  <!-- boxes -->
+  <rect class="box" x="10" y="20" width="180" height="110" rx="4"/>
+  <text class="t" x="22" y="44">Raspberry Pi 5</text>
+  <text class="s" x="22" y="62">rules, engine, sensors, LCD</text>
+  <text class="s" x="22" y="78">own 5 V USB-C supply</text>
+  <text class="s" x="22" y="94">LCD on I2C: pins 3, 5</text>
+
+  <rect class="box" x="290" y="20" width="180" height="110" rx="4"/>
+  <text class="t" x="302" y="44">Arduino Nano</text>
+  <text class="s" x="302" y="62">GRBL 1.1, built for CoreXY</text>
+  <text class="s" x="302" y="78">powered by the Pi's USB</text>
+
+  <rect class="box" x="580" y="20" width="170" height="60" rx="4"/>
+  <text class="t" x="592" y="44">Limit switches</text>
+  <text class="s" x="592" y="62">at the a1 corner, NO to GND</text>
+
+  <rect class="box" x="580" y="150" width="80" height="60" rx="4"/>
+  <text class="t" x="590" y="172">A4988 A</text>
+  <text class="s" x="590" y="188">STEP D2</text>
+  <text class="s" x="590" y="202">DIR D5</text>
+  <rect class="box" x="670" y="150" width="80" height="60" rx="4"/>
+  <text class="t" x="680" y="172">A4988 B</text>
+  <text class="s" x="680" y="188">STEP D3</text>
+  <text class="s" x="680" y="202">DIR D6</text>
+
+  <rect class="box" x="580" y="260" width="80" height="45" rx="4"/>
+  <text class="t" x="590" y="281">Motor A</text>
+  <text class="s" x="590" y="296">NEMA 17</text>
+  <rect class="box" x="670" y="260" width="80" height="45" rx="4"/>
+  <text class="t" x="680" y="281">Motor B</text>
+  <text class="s" x="680" y="296">NEMA 17</text>
+
+  <rect class="box" x="10" y="200" width="180" height="80" rx="4"/>
+  <text class="t" x="22" y="224">4 × CD74HC4067</text>
+  <text class="s" x="22" y="242">S0–S3 shared, own SIG each</text>
+  <text class="s" x="22" y="258">VCC 3.3 V, EN to GND</text>
+
+  <rect class="box" x="10" y="350" width="180" height="70" rx="4"/>
+  <text class="t" x="22" y="374">64 reed switches</text>
+  <text class="s" x="22" y="392">one per square,</text>
+  <text class="s" x="22" y="406">other leg to the GND bus</text>
+
+  <rect class="box" x="290" y="200" width="180" height="80" rx="4"/>
+  <text class="t" x="302" y="224">TIP120 + 1N4001</text>
+  <text class="s" x="302" y="242">A3 → 1 kΩ → base</text>
+  <text class="s" x="302" y="258">diode across the magnet</text>
+
+  <rect class="box" x="290" y="350" width="180" height="70" rx="4"/>
+  <text class="t" x="302" y="374">Electromagnet</text>
+  <text class="s" x="302" y="392">12 V, 50 N</text>
+
+  <rect class="hot" x="520" y="350" width="230" height="70" rx="4"/>
+  <text class="t" x="532" y="374">12 V supply</text>
+  <text class="s" x="532" y="392">VMOT on both drivers,</text>
+  <text class="s" x="532" y="406">magnet +, 100 µF at each driver</text>
+
+  <!-- signal wires -->
+  <path class="wire" d="M190 75 H290"/>
+  <text class="w" x="226" y="68">USB</text>
+  <path class="wire" d="M470 50 H580"/>
+  <text class="w" x="484" y="43">D9 = X, D10 = Y</text>
+  <path class="wire" d="M470 105 H540 V180 H580"/>
+  <path class="wire" d="M660 180 H670"/>
+  <text class="w" x="476" y="124">STEP, DIR,</text>
+  <text class="w" x="476" y="137">ENABLE D8</text>
+  <path class="wire" d="M620 210 V260"/>
+  <path class="wire" d="M710 210 V260"/>
+  <text class="w" x="625" y="240">4 wires</text>
+  <path class="wire" d="M100 130 V200"/>
+  <text class="w" x="108" y="156">S0–S3: GPIO 5, 6, 13, 19</text>
+  <text class="w" x="108" y="170">SIG: GPIO 17, 27, 22, 23</text>
+  <path class="wire" d="M100 280 V350"/>
+  <text class="w" x="108" y="320">C0–C15 on each mux</text>
+  <path class="wire" d="M380 130 V200"/>
+  <text class="w" x="388" y="160">A3: M8 on, M9 off</text>
+  <path class="wire" d="M380 280 V350"/>
+  <text class="w" x="388" y="320">switches the magnet's − side</text>
+
+  <!-- 12 V -->
+  <path class="power" d="M520 385 H470"/>
+  <text class="w" x="478" y="378">+12 V</text>
+  <path class="power" d="M555 350 V195 H580"/>
+  <text class="w" x="530" y="300" transform="rotate(-90 530 300)">VMOT</text>
+
+  <text class="s" x="10" y="452">All grounds join: 12 V supply −, both A4988 GND pins, Nano GND, TIP120 emitter. The Pi joins through the USB cable.</text>
+</svg>
+</section>
+
+<div class="two">
+<section>
+<h2>Raspberry Pi 5 header</h2>
+<table>
+  <tr><th>Pin</th><th>Name</th><th>Goes to</th></tr>
+  <tr><td>1</td><td>3.3 V</td><td>VCC on all 4 mux boards</td></tr>
+  <tr><td>6</td><td>GND</td><td>GND on all 4 mux boards and the reed switch GND bus</td></tr>
+  <tr><td>29</td><td>GPIO 5</td><td>S0 on all 4 muxes</td></tr>
+  <tr><td>31</td><td>GPIO 6</td><td>S1 on all 4 muxes</td></tr>
+  <tr><td>33</td><td>GPIO 13</td><td>S2 on all 4 muxes</td></tr>
+  <tr><td>35</td><td>GPIO 19</td><td>S3 on all 4 muxes</td></tr>
+  <tr><td>11</td><td>GPIO 17</td><td>SIG of mux 0 (a1–h2)</td></tr>
+  <tr><td>13</td><td>GPIO 27</td><td>SIG of mux 1 (a3–h4)</td></tr>
+  <tr><td>15</td><td>GPIO 22</td><td>SIG of mux 2 (a5–h6)</td></tr>
+  <tr><td>16</td><td>GPIO 23</td><td>SIG of mux 3 (a7–h8)</td></tr>
+  <tr><td>3</td><td>GPIO 2 SDA</td><td>LCD SDA</td></tr>
+  <tr><td>5</td><td>GPIO 3 SCL</td><td>LCD SCL</td></tr>
+  <tr><td>2</td><td>5 V</td><td>LCD VCC</td></tr>
+  <tr><td>USB-A</td><td>USB</td><td>Arduino Nano</td></tr>
+</table>
+<p class="note">The LCD's I2C backpack usually pulls SDA and SCL up to 5 V. Remove those two pull-up resistors (or add a level shifter) so the Pi's 3.3 V pins never see 5 V.</p>
+</section>
+
+<section>
+<h2>Arduino Nano (GRBL 1.1)</h2>
+<table>
+  <tr><th>Pin</th><th>GRBL job</th><th>Goes to</th></tr>
+  <tr><td>D2</td><td>X step</td><td>A4988 A STEP</td></tr>
+  <tr><td>D3</td><td>Y step</td><td>A4988 B STEP</td></tr>
+  <tr><td>D5</td><td>X direction</td><td>A4988 A DIR</td></tr>
+  <tr><td>D6</td><td>Y direction</td><td>A4988 B DIR</td></tr>
+  <tr><td>D8</td><td>Stepper enable</td><td>ENABLE on both A4988s</td></tr>
+  <tr><td>D9</td><td>X limit</td><td>X switch NO; switch COM to GND</td></tr>
+  <tr><td>D10</td><td>Y limit</td><td>Y switch NO; switch COM to GND</td></tr>
+  <tr><td>A3</td><td>Coolant flood (M8/M9)</td><td>1 kΩ, then the TIP120 base</td></tr>
+  <tr><td>5V</td><td>Power out</td><td>VDD on both A4988s</td></tr>
+  <tr><td>GND</td><td>Ground</td><td>Common ground</td></tr>
+  <tr><td>D4, D7</td><td>Z step, Z dir</td><td>Nothing (no Z axis)</td></tr>
+  <tr><td>D11–D13</td><td>Spindle, Z limit</td><td>Nothing</td></tr>
+  <tr><td>A0–A2</td><td>Reset, hold, start</td><td>Nothing</td></tr>
+</table>
+<p class="note">In CoreXY mode GRBL's X outputs drive motor A and its Y outputs drive motor B. Either motor alone moves the carriage diagonally; that is normal.</p>
+</section>
+</div>
+
+<div class="two page">
+<section>
+<h2>A4988 driver (wire both the same)</h2>
+<table>
+  <tr><th>Pin</th><th>Goes to</th></tr>
+  <tr><td>VMOT</td><td>12 V, with a 100 µF capacitor to GND right at the board</td></tr>
+  <tr><td>GND</td><td>12 V supply − (motor side)</td></tr>
+  <tr><td>VDD</td><td>Nano 5V</td></tr>
+  <tr><td>GND</td><td>Nano GND (logic side)</td></tr>
+  <tr><td>STEP</td><td>D2 (driver A) or D3 (driver B)</td></tr>
+  <tr><td>DIR</td><td>D5 (driver A) or D6 (driver B)</td></tr>
+  <tr><td>ENABLE</td><td>D8</td></tr>
+  <tr><td>MS1–MS3</td><td>All three to 5 V: 1/16 step, which gives 80 steps/mm</td></tr>
+  <tr><td>RESET</td><td>Jumper to SLEEP on the same board</td></tr>
+  <tr><td>1A, 1B</td><td>One motor coil (the two wires with about 34 Ω between them)</td></tr>
+  <tr><td>2A, 2B</td><td>The other coil</td></tr>
+</table>
+<p class="note">Set the current limit before a motor is plugged in: about 0.19 V on the trim pot for 350 mA (sense resistors marked R068). Never plug or unplug a motor with the 12 V on; it kills the driver.</p>
+</section>
+
+<section>
+<h2>Electromagnet switch</h2>
+<table>
+  <tr><th>From</th><th>To</th></tr>
+  <tr><td>Nano A3</td><td>1 kΩ resistor, then TIP120 base (left leg)</td></tr>
+  <tr><td>TIP120 collector</td><td>Middle leg: magnet − wire</td></tr>
+  <tr><td>TIP120 emitter</td><td>Right leg: GND</td></tr>
+  <tr><td>Magnet + wire</td><td>12 V</td></tr>
+  <tr><td>1N4001</td><td>Across the magnet: stripe to 12 V, other end to the collector</td></tr>
+</table>
+<p>Legs are left to right with the TIP120's printed side facing you. The diode soaks up the voltage spike when the magnet turns off; without it the TIP120 dies.</p>
+<p class="note">If the piece magnets get pushed away instead of pulled, swap the magnet's two wires. The diode stays where it is.</p>
+
+<h2>Multiplexer board (SparkFun CD74HC4067)</h2>
+<table>
+  <tr><th>Pin</th><th>Goes to</th></tr>
+  <tr><td>SIG</td><td>Its own Pi pin (11, 13, 15 or 16)</td></tr>
+  <tr><td>S0–S3</td><td>Pi pins 29, 31, 33, 35, shared by all 4</td></tr>
+  <tr><td>EN</td><td>GND (the board is on when EN is low)</td></tr>
+  <tr><td>VCC</td><td>Pi 3.3 V, never 5 V</td></tr>
+  <tr><td>GND</td><td>Pi GND</td></tr>
+  <tr><td>C0–C15</td><td>One reed switch each; the switch's other leg to the GND bus</td></tr>
+</table>
+<p>No resistors are needed: the Pi's built-in pull-up holds SIG high until a piece closes the switch. If a square flickers in the scan test, add a 10 kΩ resistor from that mux's SIG to 3.3 V.</p>
+</section>
+</div>
+
+<section class="page">
+<h2>Which square is on which mux channel</h2>
+<p>Square = mux × 16 + channel, counting a1, b1 … h1, a2 … h8. So mux 0 has ranks 1–2, mux 1 ranks 3–4, mux 2 ranks 5–6, mux 3 ranks 7–8. White sits at the bottom.</p>
+<p class="key">Mux:<span style="background:#6b3fa0"></span>0<span style="background:#2f7d6d"></span>1<span style="background:#b5651d"></span>2<span style="background:#3b6fb6"></span>3</p>
+<div class="grid" id="full" style="grid-template-columns: repeat(8, 1fr)"></div>
+
+<h2>4 × 4 mock-up: mux 0 only</h2>
+<p>The mock-up uses one mux, and channel c is mock-up square c: C0–C3 are a1–d1, C4–C7 are a2–d2, and so on. Run the tests with <code>python -m tools.scan_test walk --mockup</code>.</p>
+<div class="grid" id="mock" style="grid-template-columns: repeat(4, 1fr); max-width: 50%"></div>
+</section>
+
+</main>
+<script>
+  // Both grids are built from the same rule the code uses, so they cannot drift
+  // apart from sensing/occupancy.py by a typo.
+  function fill(id, size, label) {
+    var grid = document.getElementById(id);
+    for (var rank = size - 1; rank >= 0; rank--) {
+      for (var file = 0; file < size; file++) {
+        var cell = document.createElement("div");
+        var bit = rank * size + file;
+        cell.className = ((file + rank) % 2 === 0 ? "dark " : "") + label(bit).cls;
+        cell.innerHTML = "<b>" + "abcdefgh"[file] + (rank + 1) + "</b>" + label(bit).text;
+        grid.appendChild(cell);
+      }
+    }
+  }
+  fill("full", 8, function (bit) {
+    var mux = Math.floor(bit / 16);
+    return { cls: "m" + mux, text: "mux " + mux + " · C" + (bit % 16) };
+  });
+  fill("mock", 4, function (bit) { return { cls: "m0", text: "C" + bit }; });
+</script>
+</body>
+</html>
