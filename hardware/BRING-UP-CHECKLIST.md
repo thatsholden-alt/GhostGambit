@@ -12,10 +12,8 @@ running Raspberry Pi OS, the 12 V supply, and one chess piece with its magnet.
 
 ## 1. Pi software (no hardware yet)
 
-- [ ] `git clone https://github.com/thatsholden-alt/GhostGambit` and `cd GhostGambit`
-- [ ] `sudo apt install fairy-stockfish python3-chess python3-serial python3-pytest`
-      (gpiozero is already part of Raspberry Pi OS)
-- [ ] `python -m pytest tests` passes. That proves the code runs on the Pi.
+- [ ] Follow "Set up the Pi" in the [README](../README.md). Done when
+      `python3 -m pytest tests` passes on the Pi.
 
 ## 2. GRBL on the Nano, built for CoreXY
 
@@ -107,8 +105,9 @@ running Raspberry Pi OS, the 12 V supply, and one chess piece with its magnet.
 - [ ] `python -m tools.scan_test reliability --mockup`: a practice run of
       requirement 4.
 
-On the full board, run the same three without `--mockup`: 64 of 64 in `walk`,
-then requirement 4 with the starting position and 200 reads.
+On the full board, lay the wires by [cable-routing.md](cable-routing.md) (lanes,
+cut lengths, what to keep apart), then run the same three without `--mockup`:
+64 of 64 in `walk`, then requirement 4 with the starting position and 200 reads.
 
 ## 9. Moving real pieces
 

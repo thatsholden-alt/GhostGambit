@@ -151,6 +151,11 @@ MAGNET_RELEASE_SETTLE_S = 0.3
 SENSOR_DEBOUNCE_S = 0.10
 SENSOR_POLL_HZ = 20.0
 
+# The self-test before each game reads the whole grid this many times in a row
+# and refuses to start if any square changes between reads. A read is 16 mux
+# switches, a few milliseconds in Python, so 10 reads is still a blink.
+SELF_TEST_READS = 10
+
 # The sensor grid is ignored entirely while the gantry is moving, because our
 # own magnet reads as a piece. Occupancy is only trusted once the carriage has
 # parked.

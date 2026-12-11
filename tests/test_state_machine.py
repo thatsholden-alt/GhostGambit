@@ -14,7 +14,8 @@ import chess
 import pytest
 
 import config
-from state_machine import GameStateMachine, State
+from game.clock import ChessClock
+from state_machine import GameStateMachine, State, unsteady_squares
 
 
 # --- geometry the stubs need -------------------------------------------------
@@ -209,14 +210,15 @@ class ExplodingEngine:
 # --- helpers -----------------------------------------------------------------
 
 
-def build(engine=None, board=None, planner=None):
+def build(engine=None, board=None, planner=None, clock=None, driver=None):
     """A machine sitting in WAIT_HUMAN_MOVE with the pieces set up correctly."""
     board = board if board is not None else chess.Board()
-    driver = StubDriver()
+    driver = driver if driver is not None else StubDriver()
     sensor = StubSensor(driver, mask=board.occupied)
     planner = planner if planner is not None else StubPlanner()
     machine = GameStateMachine(driver, sensor, engine=engine, board=board,
-                               planner=planner, inference=StubInference())
+                               planner=planner, inference=StubInference(),
+                               clock=clock)
     machine.run_until(State.WAIT_HUMAN_MOVE)
     return machine, driver, sensor, planner
 
@@ -594,3 +596,217 @@ def test_run_until_gives_up_loudly_rather_than_quietly():
 def test_run_until_returns_immediately_if_already_there():
     machine, _, _, _ = build(engine=None)
     assert machine.run_until(State.WAIT_HUMAN_MOVE) == []
+
+
+# --- sensor self-test --------------------------------------------------------
+
+
+class FlickerSensor(StubSensor):
+    """A grid with one square on a loose wire: it reads every other time."""
+
+    def __init__(self, driver, mask, square):
+        StubSensor.__init__(self, driver, mask)
+        self.flicker_bit = 1 << square
+
+    def read_raw(self):
+        mask = StubSensor.read_raw(self)
+        return mask | self.flicker_bit if self.reads % 2 else mask
+
+
+def test_unsteady_squares_finds_only_the_squares_that_changed():
+    e4, d5 = 1 << chess.E4, 1 << chess.D5
+    assert unsteady_squares([e4 | d5, e4 | d5, e4 | d5]) == 0
+    assert unsteady_squares([e4 | d5, e4, e4 | d5]) == d5
+
+
+def test_a_flickering_square_stops_the_game_from_starting():
+    driver = StubDriver()
+    board = chess.Board()
+    sensor = FlickerSensor(driver, board.occupied, chess.E4)
+    machine = GameStateMachine(driver, sensor, planner=StubPlanner(),
+                               inference=StubInference())
+    machine.run_until(State.SETUP_CHECK)
+
+    for _ in range(3):
+        assert machine.step() is State.SETUP_CHECK
+    assert "flickering" in machine.last_error
+    assert "e4" in machine.last_error
+    assert sensor.reads_while_moving == 0
+
+    sensor.flicker_bit = 0          # somebody fixed the wire
+    assert machine.step() is State.WAIT_HUMAN_MOVE
+
+
+def test_one_square_that_stays_wrong_points_at_its_switch():
+    driver = StubDriver()
+    sensor = StubSensor(driver, mask=chess.Board().occupied & ~(1 << chess.G1))
+    machine = GameStateMachine(driver, sensor, planner=StubPlanner(),
+                               inference=StubInference())
+    machine.run_until(State.SETUP_CHECK)
+    assert machine.step() is State.SETUP_CHECK
+    assert "stuck or dead" in machine.last_error
+
+
+def test_an_empty_board_just_asks_for_the_pieces():
+    # 32 wrong squares is a board nobody has set up, not 32 broken switches.
+    driver = StubDriver()
+    sensor = StubSensor(driver, mask=0)
+    machine = GameStateMachine(driver, sensor, planner=StubPlanner(),
+                               inference=StubInference())
+    machine.run_until(State.SETUP_CHECK)
+    machine.step()
+    assert "set the pieces up" in machine.last_error
+    assert "stuck or dead" not in machine.last_error
+
+
+# --- the game clock ----------------------------------------------------------
+
+
+class FakeTime:
+    """A clock the test moves by hand, so no test ever sleeps."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class SlowEngine(StubEngine):
+    """Takes `think_s` of fake time to answer."""
+
+    def __init__(self, time, think_s):
+        StubEngine.__init__(self)
+        self.time = time
+        self.think_s = think_s
+
+    def select_move(self, board):
+        self.time.now += self.think_s
+        return StubEngine.select_move(self, board)
+
+
+class SlowDriver(StubDriver):
+    """Every segment takes `segment_s` of fake time, like a real gantry."""
+
+    def __init__(self, time, segment_s):
+        StubDriver.__init__(self)
+        self.time = time
+        self.segment_s = segment_s
+
+    def run_segment(self, segment):
+        self.time.now += self.segment_s
+        StubDriver.run_segment(self, segment)
+
+
+def timed(base_s=60.0, increment_s=5.0):
+    time = FakeTime()
+    return ChessClock(base_s=base_s, increment_s=increment_s, time_fn=time), time
+
+
+def test_the_clock_waits_until_the_pieces_are_set_up():
+    clock, time = timed()
+    driver = StubDriver()
+    sensor = StubSensor(driver, mask=0)
+    machine = GameStateMachine(driver, sensor, planner=StubPlanner(),
+                               inference=StubInference(), clock=clock)
+    machine.run_until(State.SETUP_CHECK)
+    time.now += 100.0               # a slow setup costs nobody anything
+    machine.step()
+    assert clock.remaining(chess.WHITE) == 60.0
+
+    sensor.mask = chess.Board().occupied
+    assert machine.step() is State.WAIT_HUMAN_MOVE
+    time.now += 10.0
+    assert clock.remaining(chess.WHITE) == 50.0
+    assert clock.remaining(chess.BLACK) == 60.0
+
+
+def test_a_move_adds_the_increment_and_starts_the_other_clock():
+    clock, time = timed()
+    machine, _, sensor, _ = build(engine=None, clock=clock)
+
+    time.now += 10.0
+    human_plays(machine, sensor, "e2e4")
+    assert clock.remaining(chess.WHITE) == 55.0     # 60 - 10 + 5
+    time.now += 3.0
+    assert clock.remaining(chess.BLACK) == 57.0
+    assert clock.remaining(chess.WHITE) == 55.0
+
+
+def test_engine_thinking_is_charged_but_gantry_motion_is_not():
+    clock, time = timed()
+    driver = SlowDriver(time, segment_s=4.0)
+    machine, _, sensor, _ = build(engine=SlowEngine(time, think_s=2.0),
+                                  clock=clock, driver=driver)
+
+    human_plays(machine, sensor, "e2e4")
+    # Black thought for 2 s and got its 5 s increment. Its three 4 s segments
+    # of dragging were charged to nobody.
+    assert clock.remaining(chess.BLACK) == 63.0
+    assert clock.remaining(chess.WHITE) == 65.0
+    assert clock.to_move == chess.WHITE
+
+
+def test_dragging_an_illegal_move_back_costs_the_player_nothing():
+    clock, time = timed()
+    driver = SlowDriver(time, segment_s=4.0)
+    machine, _, sensor, _ = build(engine=None, clock=clock, driver=driver)
+
+    time.now += 5.0
+    sensor.mask = (machine.board.occupied & ~(1 << chess.E2)) | (1 << chess.E5)
+    machine.press_end_turn()
+    machine.step()
+    machine.run_until(State.WAIT_HUMAN_MOVE)
+    assert clock.remaining(chess.WHITE) == 55.0     # only the 5 s of thinking
+    assert clock.to_move == chess.WHITE
+
+
+def test_running_out_of_time_loses_the_game():
+    clock, time = timed()
+    machine, driver, sensor, _ = build(engine=None, clock=clock)
+
+    time.now += 61.0
+    assert machine.step() is State.GAME_OVER
+    assert machine.result == "white ran out of time (0-1)"
+    # Sticky: pressing the button afterwards changes nothing.
+    assert machine.press_end_turn() is False
+    assert machine.step() is State.GAME_OVER
+
+
+def test_running_out_against_a_bare_king_is_a_draw():
+    clock, time = timed()
+    board = chess.Board("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1")
+    machine, _, _, _ = build(engine=None, board=board, clock=clock)
+
+    time.now += 61.0
+    assert machine.step() is State.GAME_OVER
+    assert "1/2-1/2" in machine.result
+
+
+def test_the_clock_stops_while_the_board_is_in_error():
+    clock, time = timed()
+    machine, _, _, _ = build(engine=None, clock=clock)
+
+    time.now += 5.0
+    machine.inject_fault("e-stop pressed")
+    assert machine.step() is State.ERROR
+    time.now += 100.0               # nobody notices the error for a while
+    assert machine.step() is State.ERROR
+    assert clock.remaining(chess.WHITE) == 55.0
+
+    machine.acknowledge_error()
+    machine.run_until(State.WAIT_HUMAN_MOVE)
+    time.now += 1.0
+    assert clock.remaining(chess.WHITE) == 54.0
+
+
+def test_a_new_game_gets_a_fresh_clock():
+    clock, time = timed()
+    machine, _, _, _ = build(engine=None, clock=clock)
+    time.now += 61.0
+    machine.step()
+    assert machine.state is State.GAME_OVER
+
+    machine.new_game()
+    assert machine.clock is not clock
+    assert machine.clock.flag_fallen() is None

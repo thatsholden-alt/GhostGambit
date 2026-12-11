@@ -17,7 +17,15 @@ and no async anywhere in this project. The UI polls; that is the whole design.
         VALIDATE_MOVE --legal--> ENGINE_THINKING -> EXECUTING_MOVE -> WAIT_HUMAN_MOVE
         VALIDATE_MOVE --illegal--> ILLEGAL_RECOVERY -> WAIT_HUMAN_MOVE
     any state --fault / timeout / e-stop--> ERROR --acknowledged--> HOMING
-    -> GAME_OVER as soon as the position is finished
+    -> GAME_OVER as soon as the position is finished, or a flag falls
+
+SETUP_CHECK is also the sensor self-test: it reads the grid several times in a
+row and refuses to start while any square flickers between reads.
+
+The game clock (game/clock.py) is kept in step at the end of every step(): the
+side to move is charged only in WAIT_HUMAN_MOVE and ENGINE_THINKING. Homing,
+dragging, putting a piece back and errors are the machine's time, not a
+player's.
 
 Everything the outside world can do to the machine is a method call, never a
 poke at an attribute: press_end_turn(), inject_fault(), acknowledge_error(),
@@ -35,6 +43,7 @@ import enum
 import chess
 
 import config
+from game.clock import ChessClock
 
 
 # How far from the park point still counts as "parked", in mm. Belt stretch and
@@ -74,6 +83,34 @@ class State(enum.Enum):
     ERROR = "error"
 
 
+# The states where the side to move is spending its own thinking time. In
+# every other state the machine is busy (or broken) and nobody's clock runs.
+CLOCK_RUNS_IN = {State.WAIT_HUMAN_MOVE, State.ENGINE_THINKING}
+if config.CHARGE_MOTION_TIME_TO_PLAYER:
+    CLOCK_RUNS_IN |= {State.EXECUTING_MOVE, State.ILLEGAL_RECOVERY}
+
+
+def unsteady_squares(reads):
+    """Mask of the squares that did not read the same in every read.
+
+    Nobody touches the board during the self-test burst, so a square that
+    changes is electrical: a loose wire, or a switch at the very edge of the
+    piece magnet's range. Either one would invent moves mid-game.
+    """
+    always_on = ever_on = reads[0]
+    for mask in reads[1:]:
+        always_on &= mask
+        ever_on |= mask
+    return ever_on & ~always_on
+
+
+def _squares_text(mask, limit=4):
+    """"e4, d5" -- capped, because the screen is 5 inches wide."""
+    names = [chess.square_name(s) for s in chess.SQUARES if mask >> s & 1]
+    more = len(names) - limit
+    return ", ".join(names[:limit]) + (" +%d more" % more if more > 0 else "")
+
+
 class GameStateMachine:
     """Runs one game, one bounded step at a time.
 
@@ -81,21 +118,26 @@ class GameStateMachine:
     sensor  -- anything with the sensing/occupancy.py OccupancySensor interface
     engine  -- an object with select_move(board), or None for friend-vs-friend
     board   -- a chess.Board, or None for a fresh game
+    clock   -- a game/clock.py ChessClock, or None for the default 10 min + 5 s
+               (pass ChessClock(base_s=None) for an untimed game)
     """
 
     def __init__(self, driver, sensor, engine=None, board=None,
-                 planner=None, inference=None, engine_color=chess.BLACK):
+                 planner=None, inference=None, engine_color=chess.BLACK,
+                 clock=None):
         self.driver = driver
         self.sensor = sensor
         self.engine = engine
         self.board = board if board is not None else chess.Board()
+        self._set_clock(clock)
 
         # Which colour the robot plays. The human is White by default, so the
         # human moves first and the engine answers, which is the sequence the
         # state diagram describes.
         self.engine_color = engine_color
 
-        # Everything the UI is allowed to read.
+        # Everything the UI is allowed to read. Plus self.clock: the screen
+        # shows clock.remaining(chess.WHITE) through game.clock.format_time().
         self.state = State.BOOT
         self.last_error = ""
         self.result = ""
@@ -181,13 +223,14 @@ class GameStateMachine:
         """The operator cleared the fault, so the next step() re-homes."""
         self._error_acknowledged = True
 
-    def new_game(self, board=None):
+    def new_game(self, board=None, clock=None):
         """Throw the position away and start again, homing on the way.
 
         We re-home between games because a game's worth of drags is a game's
         worth of chances to have lost a step without noticing.
         """
         self.board = board if board is not None else chess.Board()
+        self._set_clock(clock)
         self.last_error = ""
         self.result = ""
         self._segments = []
@@ -205,19 +248,18 @@ class GameStateMachine:
         if self._pending_fault is not None:
             message = self._pending_fault
             self._pending_fault = None
-            self.state = self._fail(message)
-            return self.state
-
-        handler = self._handlers[self.state]
-        try:
-            next_state = handler()
-        except Exception as exc:
-            # A hardware fault arrives as an exception out of the driver, and a
-            # traceback on the screen in front of the review panel is worse than
-            # an ERROR state someone can acknowledge. The message is kept, so
-            # nothing is swallowed silently.
-            next_state = self._fail("%s: %s" % (type(exc).__name__, exc))
-        self.state = next_state
+            next_state = self._fail(message)
+        else:
+            handler = self._handlers[self.state]
+            try:
+                next_state = handler()
+            except Exception as exc:
+                # A hardware fault arrives as an exception out of the driver,
+                # and a traceback on the screen in front of the review panel is
+                # worse than an ERROR state someone can acknowledge. The message
+                # is kept, so nothing is swallowed silently.
+                next_state = self._fail("%s: %s" % (type(exc).__name__, exc))
+        self.state = self._sync_clock(next_state)
         return self.state
 
     def run_until(self, state, max_steps=1000):
@@ -277,17 +319,35 @@ class GameStateMachine:
         return State.SETUP_CHECK
 
     def _on_setup_check(self):
-        """Hold here until the wood on the board matches the position we hold."""
-        observed = self._read_occupancy()
+        """Self-test the grid, then hold until the wood matches the position.
+
+        A burst of back-to-back reads, a few milliseconds in all, so this step
+        stays bounded. ponytail: back-to-back reads catch electrical flicker
+        only; a switch that drops out every few seconds is what
+        tools/scan_test.py live and reliability are for.
+        """
+        reads = [self._read_occupancy() for _ in range(config.SELF_TEST_READS)]
+        unsteady = unsteady_squares(reads)
+        if unsteady:
+            self.last_error = ("sensor fault: %s flickering - check the wires "
+                               "(tools.scan_test live)" % _squares_text(unsteady))
+            return State.SETUP_CHECK
 
         # python-chess keeps board.occupied as a 64-bit int with bit i set when
         # square i has a piece on it, a1 as bit 0 -- exactly the shape the sensor
         # grid returns, so the two compare directly.
-        if observed == self.board.occupied:
+        observed = reads[-1]
+        wrong = observed ^ self.board.occupied
+        if not wrong:
             self.last_error = ""
             return self._after_position_changed()
 
         self.last_error = "set the pieces up: %s" % self._describe_mismatch(observed)
+        if bin(wrong).count("1") <= 2:
+            # Pieces not set up yet look like dozens of wrong squares. One or
+            # two that stay wrong is the signature of a stuck or dead switch:
+            # the software cannot tell that from a misplaced piece, so say both.
+            self.last_error += " - if the piece is right, that switch is stuck or dead"
         return State.SETUP_CHECK
 
     def _on_wait_human_move(self):
@@ -380,6 +440,55 @@ class GameStateMachine:
         return State.HOMING
 
     # -- helpers -------------------------------------------------------------
+
+    def _set_clock(self, clock):
+        """A fresh clock whose turn matches the board's (a set-up position can
+        start with Black to move)."""
+        self.clock = clock if clock is not None else ChessClock()
+        self.clock.to_move = self.board.turn
+
+    def _sync_clock(self, state):
+        """Bring the clock in line with the state just entered; maybe end the game.
+
+        Turn handover lives here and nowhere else: any move pushed onto the
+        board during the step (the human's or the engine's) shows up as the
+        board's turn no longer matching the clock's, and that side gets its
+        increment. One place means no push site can forget it.
+        """
+        clock = self.clock
+        if state is State.GAME_OVER:
+            clock.pause()
+            return state
+
+        loser = clock.flag_fallen()
+        if loser is not None:
+            return self._lost_on_time(loser)
+
+        if clock.to_move != self.board.turn:
+            clock.end_turn(clock.to_move)
+        if state in CLOCK_RUNS_IN:
+            clock.resume()
+        else:
+            clock.pause()
+        return state
+
+    def _lost_on_time(self, loser):
+        """The side to move ran out of time. Returns GAME_OVER."""
+        loser_name = "white" if loser == chess.WHITE else "black"
+        winner = not loser
+        if self.board.has_insufficient_material(winner):
+            # FIDE rule 6.9: a flag fall is a draw when the other side could
+            # never checkmate anyway (a bare king, say).
+            self.result = ("%s ran out of time, but the other side cannot "
+                           "checkmate (1/2-1/2)" % loser_name)
+        else:
+            self.result = "%s ran out of time (%s)" % (
+                loser_name, "0-1" if loser == chess.WHITE else "1-0")
+        # The flag can fall while the engine was thinking, with its move
+        # already planned but not yet run. Throw that plan away.
+        self._segments = []
+        self._pending_move = None
+        return State.GAME_OVER
 
     def _after_position_changed(self):
         """Pick the next state now that the board holds a new position."""
